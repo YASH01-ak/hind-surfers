@@ -121,16 +121,29 @@ export class ParticleSystem {
     ctx.save();
     for (const p of this.particles) {
       if (p.type === 'dust') {
-        ctx.fillStyle = (p.color || 'rgba(200,200,200,') + (p.alpha * 0.5) + ')';
+        const r = p.radius || 3;
+        const base = p.color || 'rgba(225, 196, 168,';
+        const dGrad = ctx.createRadialGradient(p.x, p.y, 0, p.x, p.y, r * 1.6);
+        dGrad.addColorStop(0, base + (p.alpha * 0.48) + ')');
+        dGrad.addColorStop(1, base + '0)');
+        ctx.fillStyle = dGrad;
         ctx.beginPath();
-        ctx.arc(p.x, p.y, p.radius || 3, 0, Math.PI * 2);
+        ctx.arc(p.x, p.y, r * 1.6, 0, Math.PI * 2);
         ctx.fill();
       } else if (p.type === 'sparkle') {
+        const r = p.radius || 3;
+        ctx.save();
+        ctx.globalCompositeOperation = 'screen';
         ctx.globalAlpha = p.alpha;
-        ctx.fillStyle = p.color || '#ffd700';
+        const sGrad = ctx.createRadialGradient(p.x, p.y, 0, p.x, p.y, r * 2.4);
+        sGrad.addColorStop(0, '#ffffff');
+        sGrad.addColorStop(0.35, p.color || '#ffd700');
+        sGrad.addColorStop(1, 'rgba(255, 180, 40, 0)');
+        ctx.fillStyle = sGrad;
         ctx.beginPath();
-        ctx.arc(p.x, p.y, p.radius || 3, 0, Math.PI * 2);
+        ctx.arc(p.x, p.y, r * 2.4, 0, Math.PI * 2);
         ctx.fill();
+        ctx.restore();
       } else if (p.type === 'debris') {
         ctx.save();
         ctx.globalAlpha = p.alpha;
@@ -139,6 +152,8 @@ export class ParticleSystem {
         ctx.fillStyle = p.color || '#ff9933';
         const r = p.radius || 4;
         ctx.fillRect(-r, -r, r * 2, r * 1.5);
+        ctx.fillStyle = 'rgba(255, 224, 178, 0.35)';
+        ctx.fillRect(-r, -r, r * 2, Math.max(1, r * 0.45));
         ctx.restore();
       } else if (p.type === 'text' && p.text) {
         ctx.save();

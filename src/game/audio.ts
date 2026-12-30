@@ -210,6 +210,121 @@ class SoundSystem {
     }
   }
 
+  playNearMiss(combo = 1) {
+    if (!this.soundEnabled || !this.ctx) return;
+    try {
+      this.init();
+      const now = this.ctx.currentTime;
+      // High-speed Doppler whoosh
+      const bufferSize = Math.floor(this.ctx.sampleRate * 0.16);
+      const buffer = this.ctx.createBuffer(1, bufferSize, this.ctx.sampleRate);
+      const out = buffer.getChannelData(0);
+      for (let i = 0; i < bufferSize; i++) out[i] = Math.random() * 2 - 1;
+      const noise = this.ctx.createBufferSource();
+      noise.buffer = buffer;
+      const filter = this.ctx.createBiquadFilter();
+      filter.type = 'bandpass';
+      filter.Q.setValueAtTime(2.5, now);
+      filter.frequency.setValueAtTime(2200, now);
+      filter.frequency.exponentialRampToValueAtTime(380, now + 0.16);
+      const nGain = this.ctx.createGain();
+      nGain.gain.setValueAtTime(0.11, now);
+      nGain.gain.exponentialRampToValueAtTime(0.001, now + 0.16);
+      noise.connect(filter);
+      filter.connect(nGain);
+      nGain.connect(this.ctx.destination);
+      noise.start(now);
+
+      // Rising combo sparkle chime
+      const osc = this.ctx.createOscillator();
+      const gain = this.ctx.createGain();
+      const baseFreq = 520 + Math.min(combo, 6) * 90;
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(baseFreq, now);
+      osc.frequency.exponentialRampToValueAtTime(baseFreq * 1.35, now + 0.12);
+      gain.gain.setValueAtTime(0.09, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.18);
+      osc.connect(gain);
+      gain.connect(this.ctx.destination);
+      osc.start(now);
+      osc.stop(now + 0.18);
+    } catch {
+      // Audio fallback
+    }
+  }
+
+  playMilestone() {
+    if (!this.soundEnabled || !this.ctx) return;
+    try {
+      this.init();
+      const now = this.ctx.currentTime;
+      [523.25, 659.25, 783.99, 1046.5].forEach((freq, i) => {
+        if (!this.ctx) return;
+        const osc = this.ctx.createOscillator();
+        const gain = this.ctx.createGain();
+        osc.type = 'triangle';
+        osc.frequency.setValueAtTime(freq, now + i * 0.065);
+        gain.gain.setValueAtTime(0, now + i * 0.065);
+        gain.gain.linearRampToValueAtTime(0.13, now + i * 0.065 + 0.02);
+        gain.gain.exponentialRampToValueAtTime(0.001, now + i * 0.065 + 0.36);
+        osc.connect(gain);
+        gain.connect(this.ctx.destination);
+        osc.start(now + i * 0.065);
+        osc.stop(now + i * 0.065 + 0.36);
+      });
+    } catch {
+      // Audio fallback
+    }
+  }
+
+  playShieldBreak() {
+    if (!this.soundEnabled || !this.ctx) return;
+    try {
+      this.init();
+      const now = this.ctx.currentTime;
+      [980, 740, 520].forEach((freq, i) => {
+        if (!this.ctx) return;
+        const osc = this.ctx.createOscillator();
+        const gain = this.ctx.createGain();
+        osc.type = 'sawtooth';
+        osc.frequency.setValueAtTime(freq, now + i * 0.04);
+        osc.frequency.exponentialRampToValueAtTime(freq * 0.45, now + i * 0.04 + 0.16);
+        gain.gain.setValueAtTime(0.09, now + i * 0.04);
+        gain.gain.exponentialRampToValueAtTime(0.001, now + i * 0.04 + 0.18);
+        osc.connect(gain);
+        gain.connect(this.ctx.destination);
+        osc.start(now + i * 0.04);
+        osc.stop(now + i * 0.04 + 0.18);
+      });
+    } catch {
+      // Audio fallback
+    }
+  }
+
+  playMysteryBox() {
+    if (!this.soundEnabled || !this.ctx) return;
+    try {
+      this.init();
+      const now = this.ctx.currentTime;
+      [392, 523.25, 659.25, 783.99, 1046.5].forEach((freq, i) => {
+        if (!this.ctx) return;
+        const osc = this.ctx.createOscillator();
+        const gain = this.ctx.createGain();
+        osc.type = i % 2 === 0 ? 'triangle' : 'sine';
+        osc.frequency.setValueAtTime(freq, now + i * 0.055);
+        gain.gain.setValueAtTime(0, now + i * 0.055);
+        gain.gain.linearRampToValueAtTime(0.13, now + i * 0.055 + 0.018);
+        gain.gain.exponentialRampToValueAtTime(0.001, now + i * 0.055 + 0.34);
+        osc.connect(gain);
+        gain.connect(this.ctx.destination);
+        osc.start(now + i * 0.055);
+        osc.stop(now + i * 0.055 + 0.34);
+      });
+    } catch {
+      // Audio fallback
+    }
+  }
+
   startBackgroundMusic() {
     if (!this.musicEnabled || this.bgInterval) return;
     this.init();
@@ -248,6 +363,22 @@ class SoundSystem {
         gain.connect(this.ctx.destination);
         osc.start(now);
         osc.stop(now + 0.08);
+      }
+
+      // Subtle festive pentatonic groove pluck
+      const motif = [293.66, 0, 329.63, 0, 392.0, 0, 440.0, 0, 392.0, 0, 329.63, 0, 293.66, 0, 261.63, 0];
+      const note = motif[step];
+      if (note > 0) {
+        const osc = this.ctx.createOscillator();
+        const gain = this.ctx.createGain();
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(note * 2, now);
+        gain.gain.setValueAtTime(0.018, now);
+        gain.gain.exponentialRampToValueAtTime(0.001, now + 0.14);
+        osc.connect(gain);
+        gain.connect(this.ctx.destination);
+        osc.start(now);
+        osc.stop(now + 0.14);
       }
 
       step = (step + 1) % 16;

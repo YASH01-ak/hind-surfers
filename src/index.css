@@ -37,42 +37,91 @@
 .tiranga-strip span:nth-child(2) { flex: 1; background: #ffffff; }
 .tiranga-strip span:nth-child(3) { flex: 1; background: #138808; }
 
-/* Arcade Button Glow */
+/* Arcade Button Glow & Flagship Sheen */
 .arcade-btn-primary {
-  background: linear-gradient(180deg, #ffaa00 0%, #ff6600 60%, #cc4400 100%);
-  box-shadow: 0 6px 0 #882200, 0 10px 20px rgba(255, 102, 0, 0.45);
-  transition: all 0.1s ease;
+  position: relative;
+  overflow: hidden;
+  background: linear-gradient(180deg, #ffcb3d 0%, #ff7a00 55%, #d94600 100%);
+  box-shadow: 0 6px 0 #7f2000, 0 14px 28px rgba(255, 110, 0, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.55);
+  transition: transform 0.1s ease, box-shadow 0.1s ease, filter 0.15s ease;
+}
+.arcade-btn-primary:hover {
+  filter: brightness(1.06);
+}
+.arcade-btn-primary::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: -60%;
+  width: 45%;
+  height: 100%;
+  background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.4), transparent);
+  transform: skewX(-22deg);
+  animation: btn-sheen 3.2s infinite ease-in-out;
+  pointer-events: none;
 }
 .arcade-btn-primary:active {
   transform: translateY(4px);
-  box-shadow: 0 2px 0 #882200, 0 4px 10px rgba(255, 102, 0, 0.3);
+  box-shadow: 0 2px 0 #7f2000, 0 4px 12px rgba(255, 102, 0, 0.35);
 }
 
 .arcade-btn-secondary {
   background: linear-gradient(180deg, #3b82f6 0%, #1d4ed8 100%);
-  box-shadow: 0 4px 0 #1e3a8a, 0 8px 16px rgba(29, 78, 216, 0.35);
-  transition: all 0.1s ease;
+  box-shadow: 0 4px 0 #1e3a8a, 0 8px 16px rgba(29, 78, 216, 0.35), inset 0 1px 0 rgba(255, 255, 255, 0.35);
+  transition: transform 0.1s ease, box-shadow 0.1s ease;
 }
 .arcade-btn-secondary:active {
   transform: translateY(3px);
   box-shadow: 0 1px 0 #1e3a8a, 0 2px 8px rgba(29, 78, 216, 0.2);
 }
 
-/* Modal Backdrop Blur */
+/* Modal Surface (no backdrop-filter over WebGL for smooth 60 FPS) */
 .glass-panel {
-  background: rgba(22, 14, 38, 0.88);
-  backdrop-filter: blur(14px);
-  -webkit-backdrop-filter: blur(14px);
-  border: 2px solid rgba(255, 204, 0, 0.35);
-  box-shadow: 0 20px 50px rgba(0, 0, 0, 0.8), inset 0 1px 1px rgba(255, 255, 255, 0.2);
+  background: rgba(16, 12, 28, 0.94);
+  border: 2px solid rgba(255, 204, 0, 0.38);
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.82), inset 0 1px 1px rgba(255, 255, 255, 0.18);
+}
+
+.hero-dock {
+  background: rgba(12, 9, 24, 0.86);
+  border: 1.5px solid rgba(255, 215, 102, 0.32);
+  box-shadow: 0 18px 46px rgba(0, 0, 0, 0.7), inset 0 1px 0 rgba(255, 255, 255, 0.14);
+}
+
+.hero-title-glow {
+  text-shadow: 0 4px 0 rgba(124, 45, 18, 0.9), 0 12px 32px rgba(255, 153, 51, 0.55);
 }
 
 /* Keyframe animations */
 @keyframes pulse-glow {
-  0%, 100% { opacity: 0.9; transform: scale(1); }
+  0%, 100% { opacity: 0.92; transform: scale(1); }
   50% { opacity: 1; transform: scale(1.03); filter: drop-shadow(0 0 12px #10b981); }
+}
+
+@keyframes btn-sheen {
+  0% { left: -60%; }
+  45%, 100% { left: 135%; }
+}
+
+@keyframes combo-pop {
+  0% { transform: scale(1.32); }
+  100% { transform: scale(1); }
 }
 
 .hoverboard-active-banner {
   animation: pulse-glow 1.4s infinite ease-in-out;
+}
+
+.combo-badge-pop {
+  animation: combo-pop 0.22s ease-out;
+}
+
+@keyframes banner-drop {
+  0% { opacity: 0; transform: translateY(-20px) scale(0.92); }
+  14%, 82% { opacity: 1; transform: translateY(0) scale(1); }
+  100% { opacity: 0; transform: translateY(-10px) scale(0.96); }
+}
+
+.banner-toast {
+  animation: banner-drop 2.2s ease forwards;
 }

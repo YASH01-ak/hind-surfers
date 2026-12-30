@@ -106,19 +106,26 @@ hind-surfers/
 ├── src/
 │   ├── game/
 │   │   ├── audio.ts        # Web Audio API sound synthesizer & desi dholak beats
-│   │   ├── constants.ts    # Game physics, track dimensions, and colors
-│   │   ├── engine.ts       # Core game loop, obstacle spawning, and collisions
-│   │   ├── particles.ts    # Particle effects (dust, spark, coins, speed lines)
-│   │   ├── renderer.ts     # 3D perspective canvas rendering engine
-│   │   └── types.ts        # TypeScript interfaces for player, trains & items
-│   ├── App.tsx             # Main game container, UI overlays, HUD & shop
+│   │   ├── constants.ts    # Themes, characters, ranks, awards, upgrades & speeds
+│   │   ├── engine.ts       # Core game loop, physics, spawning, missions & awards
+│   │   ├── fallback2d.ts   # High-craft 2D perspective fallback renderer
+│   │   ├── models.ts       # Composite 3D models (trains, player, barriers, gems)
+│   │   ├── particles.ts    # Floating text & HUD particle effects
+│   │   ├── renderer.ts     # Three.js WebGL2 PBR renderer, weather & post-processing
+│   │   ├── textures.ts     # Procedural HTML5 Canvas PBR & sky textures
+│   │   └── types.ts        # TypeScript interfaces for game state & entities
+│   ├── App.tsx             # Main game container, HUD, start dock & modals
 │   ├── index.css           # Global Tailwind CSS styles and custom animations
 │   └── main.tsx            # React application entry point
-├── index.html              # HTML5 template
+├── .env.example            # Environment variable template
+├── index.html              # HTML5 entry template
+├── metadata.json           # App metadata
 ├── package.json            # Project dependencies and build scripts
 ├── tsconfig.json           # TypeScript configuration
 └── vite.config.ts          # Vite build configuration
 ```
+
+> *Note: Project structure can be changed due to game updates.*
 
 ---
 
