@@ -4,7 +4,8 @@ import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
-import { Character, GameObject, ThemeConfig, ThemeId } from './types';
+import { Character, GameObject, TrainId, WeatherConfig, WeatherId } from './types';
+import { CHARACTERS } from './constants';
 import { createProceduralTextures, ProceduralTextures } from './textures';
 import { Fallback2DRenderer } from './fallback2d';
 import {
@@ -21,15 +22,19 @@ import {
   createSharedMaterials,
   createSignalGroup,
   createSpringPadGroup,
+  createStationGroup,
   createTrainGroup,
+  createTunnelGroup,
   PlayerRig,
+  populateCharacterAccessory,
   SharedMaterials
 } from './models';
+import { sounds } from './audio';
 
 const LANE_WIDTH = 3.1;
-const Z_SCALE = 1.65; // Maps engine z distance into crisp 3D meters
-const TRACK_LEN = 180;
-const SLEEPER_COUNT = 72;
+const Z_SCALE = 1.65;
+const TRACK_LEN = 188;
+const SLEEPER_COUNT = 74;
 const SLEEPER_SPACING = 2.0;
 const OHE_COUNT = 10;
 const OHE_SPACING = 16.0;
@@ -37,14 +42,28 @@ const BUILDING_PAIRS = 14;
 const BUILDING_SPACING = 12.0;
 const ROCK_COUNT = 96;
 const GRASS_COUNT = 150;
+const WORLD_CYCLE = 190; // Faster rhythmic Station + Twin-Tunnel cinematic spacing
 
-// Reusable scratch objects (zero GC per frame)
+// Pre-allocated scratch math helpers (zero GC per frame)
 const _mat4 = new THREE.Matrix4();
 const _quat = new THREE.Quaternion();
 const _euler = new THREE.Euler();
 const _vec3 = new THREE.Vector3();
 const _scale = new THREE.Vector3();
 const _color = new THREE.Color();
+const _sunColor = new THREE.Color();
+const _nightColor = new THREE.Color(0x0b1124);
+const _sunriseColor = new THREE.Color(0xffb36b);
+const _dayColor = new THREE.Color(0xfff1d6);
+const _sunsetColor = new THREE.Color(0xff7744);
+const _fogDay = new THREE.Color();
+const _fogNight = new THREE.Color(0x161233);
+const _fogSunset = new THREE.Color(0xc86442);
+const _skyNight = new THREE.Color(0x07091e);
+const _skySunset = new THREE.Color(0xd96b43);
+const _skyMorning = new THREE.Color(0xffb86b);
+const _hemiDay = new THREE.Color();
+const _hemiNight = new THREE.Color(0x1e3a8a);
 
 interface PooledParticle {
   mesh: THREE.Mesh;
@@ -53,11 +72,11 @@ interface PooledParticle {
   vz: number;
   life: number;
   maxLife: number;
-  kind: 'dust' | 'spark' | 'debris';
+  kind: 'dust' | 'spark' | 'debris' | 'railSpark';
 }
 
 export class GameRenderer {
-  public canvas: HTMLCanvasElement;
+  public canvas!: HTMLCanvasElement;
   public W = 0;
   public H = 0;
   public hz = 0;
@@ -74,46 +93,75 @@ export class GameRenderer {
   private bloomPass: UnrealBloomPass | null = null;
   private sunLight!: THREE.DirectionalLight;
   private hemiLight!: THREE.HemisphereLight;
+  private rimLight!: THREE.DirectionalLight;
   private sunDisc!: THREE.Mesh;
-  private currentThemeId: ThemeId | '' = '';
-  private skyCache = new Map<ThemeId, THREE.CanvasTexture>();
+  private eclipseCore!: THREE.Mesh;
+  private rainbowArc!: THREE.Group;
+  private auroraGroup!: THREE.Group;
+  private currentWeatherId: WeatherId | '' = '';
+  private skyCache = new Map<WeatherId, THREE.CanvasTexture>();
+
+  // Weather particle layers
   private rainLines!: THREE.LineSegments;
+  private rainMat!: THREE.LineBasicMaterial;
   private rainSeeds: Array<{ x: number; y: number; z: number; spd: number; len: number }> = [];
   private splashMesh!: THREE.InstancedMesh;
   private splashSeeds: Array<{ x: number; z: number; phase: number; spd: number }> = [];
-  private confettiMesh!: THREE.InstancedMesh;
-  private confettiSeeds: Array<{ x: number; y: number; z: number; spd: number; phase: number }> = [];
-  private snowPoints!: THREE.Points;
-  private snowSeeds: Array<{ x: number; y: number; z: number; spd: number; phase: number }> = [];
-  private neonPoints!: THREE.Points;
-  private neonSeeds: Array<{ x: number; y: number; z: number; spd: number; phase: number }> = [];
+  private leafMesh!: THREE.InstancedMesh;
+  private leafMat!: THREE.MeshBasicMaterial;
+  private leafSeeds: Array<{ x: number; y: number; z: number; spd: number; phase: number; drift: number }> = [];
+  private driftPoints!: THREE.Points;
+  private driftMat!: THREE.PointsMaterial;
+  private driftSeeds: Array<{ x: number; y: number; z: number; spd: number; phase: number; vx: number }> = [];
+  private lightningTimer = 3.5;
+  private lightningFlash = 0;
+
   private mountainGroup!: THREE.Group;
   private outerGroundMat!: THREE.MeshStandardMaterial;
   private ballastMat!: THREE.MeshStandardMaterial;
+  private stationGroup!: THREE.Group;
+  private tunnelGroups: THREE.Group[] = [];
+  private tunnelLight!: THREE.PointLight;
+  private tunnelCamBlend = 0;
+  private inTunnelPrev = false;
+  public isInTunnel = false;
+  public autoDayNight = true;
+  public qualityMode: 'ultra' | 'smooth' = 'ultra';
+  private aliveSet = new Set<GameObject>();
+  private skyOverlayDome!: THREE.Mesh;
+  private skyOverlayMat!: THREE.MeshBasicMaterial;
 
   private textures!: ProceduralTextures;
   private mats!: SharedMaterials;
   private playerRig!: PlayerRig;
   private chaserRig!: PlayerRig;
   private activeCharId = '';
+  private showcaseGroup: THREE.Group | null = null;
+  private showcaseTrainId: TrainId | null = null;
 
   // Scrolling track & environment structures
-  private ballastMesh!: THREE.Mesh;
   private sleepersMesh!: THREE.InstancedMesh;
   private rocksMesh!: THREE.InstancedMesh;
   private grassMesh!: THREE.InstancedMesh;
   private oheMasts: THREE.Group[] = [];
   private buildingRows: Array<{ zBase: number; left: THREE.Group; right: THREE.Group }> = [];
-  private rockOffsets: Array<{ x: number; z: number; s: number; rot: number; color: number }> = [];
-  private grassOffsets: Array<{ x: number; z: number; s: number; rot: number; color: number }> = [];
+  private rockOffsets: Array<{ x: number; z: number; s: number; rot: number }> = [];
+  private grassOffsets: Array<{ x: number; z: number; s: number; rot: number }> = [];
 
-  // Dynamic obstacle groups keyed by object reference
-  private objectMeshes = new Map<GameObject, THREE.Group>();
+  // Object pools for zero-GC spawning (60 FPS Chrome optimization)
+  private objectMeshes = new Map<GameObject, { group: THREE.Group; poolKey: string }>();
+  private meshPools = new Map<string, THREE.Group[]>();
   private particlePool: PooledParticle[] = [];
+  private particleFreeList: THREE.Mesh[] = [];
   private particleGroup = new THREE.Group();
   private dustGeo = new THREE.DodecahedronGeometry(0.18, 0);
   private sparkGeo = new THREE.OctahedronGeometry(0.13, 0);
+  private railSparkGeo = new THREE.BoxGeometry(0.06, 0.06, 0.34);
   private debrisGeo = new THREE.BoxGeometry(0.22, 0.16, 0.22);
+  private sharedDustMat = new THREE.MeshStandardMaterial({ color: 0xc2aa90, roughness: 0.95, transparent: true, opacity: 0.62 });
+  private sharedSparkMat = new THREE.MeshStandardMaterial({ color: 0xffe066, emissive: 0xffb703, emissiveIntensity: 3.4, roughness: 0.12 });
+  private sharedRailSparkMat = new THREE.MeshBasicMaterial({ color: 0xffcf70, blending: THREE.AdditiveBlending, transparent: true, opacity: 0.95 });
+  private sharedDebrisMat = new THREE.MeshStandardMaterial({ color: 0xff9933, emissive: 0xb45309, emissiveIntensity: 0.5, roughness: 0.45, metalness: 0.4 });
 
   constructor(mount: HTMLElement) {
     this.mount = mount;
@@ -123,30 +171,22 @@ export class GameRenderer {
     this.base = this.H * 0.86;
     this.LW = Math.min(this.W * 0.32, this.H * 0.27);
 
-    // Try creating a single WebGL2 (or WebGL1) context on a fresh canvas.
-    // On older drivers (e.g. Direct3D9Ex Intel HD) or restricted sandboxes,
-    // gracefully fall back to the atmospheric 2D perspective renderer.
     const webglCanvas = document.createElement('canvas');
     webglCanvas.className = 'absolute inset-0 w-full h-full block';
     let gl: WebGL2RenderingContext | null = null;
     try {
-      const attrs: WebGLContextAttributes = {
+      gl = webglCanvas.getContext('webgl2', {
         alpha: false,
         antialias: true,
-        powerPreference: 'default',
+        powerPreference: 'high-performance',
         failIfMajorPerformanceCaveat: false
-      };
-      gl = webglCanvas.getContext('webgl2', attrs) as WebGL2RenderingContext | null;
+      }) as WebGL2RenderingContext | null;
     } catch {
       gl = null;
     }
 
     if (!gl) {
-      this.canvas = document.createElement('canvas');
-      this.canvas.className = 'absolute inset-0 w-full h-full block';
-      mount.innerHTML = '';
-      mount.appendChild(this.canvas);
-      this.fallback = new Fallback2DRenderer(this.canvas);
+      this.activateFallback();
       return;
     }
 
@@ -160,20 +200,14 @@ export class GameRenderer {
       mount.appendChild(webglCanvas);
       this.canvas = webglCanvas;
 
-      // 1. WebGLRenderer with ACESFilmicToneMapping & PCFSoftShadowMap
       this.renderer = new THREE.WebGLRenderer({
         canvas: webglCanvas,
         context: gl,
         antialias: !this.isSoftwareGl,
-        powerPreference: 'default'
+        powerPreference: 'high-performance'
       });
     } catch {
-      // If Three.js still fails to adopt the context, fall back cleanly to 2D canvas
-      this.canvas = document.createElement('canvas');
-      this.canvas.className = 'absolute inset-0 w-full h-full block';
-      mount.innerHTML = '';
-      mount.appendChild(this.canvas);
-      this.fallback = new Fallback2DRenderer(this.canvas);
+      this.activateFallback();
       return;
     }
 
@@ -185,93 +219,133 @@ export class GameRenderer {
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.08;
-    const dpr = this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, 2);
+    // Cap DPR at 1.5 for rock-solid 60 FPS on Retina/4K Chrome
+    const dpr = this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, 1.5);
     this.renderer.setPixelRatio(dpr);
     this.renderer.setSize(this.W, this.H, false);
     this.renderer.shadowMap.enabled = !this.isSoftwareGl;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 
-    // 2. Scene, Sky Background & Exponential Distance Fog (THREE.FogExp2)
     this.scene = new THREE.Scene();
     const maxAniso = this.renderer.capabilities.getMaxAnisotropy();
     this.textures = createProceduralTextures(maxAniso);
     this.mats = createSharedMaterials(this.textures);
 
     this.scene.background = this.textures.skyEquirect;
-    this.scene.fog = new THREE.FogExp2(0xdd8f5c, 0.0115);
+    this.scene.fog = new THREE.FogExp2(0xe6c79c, 0.0095);
 
-    // 3. HDR-like IBL Environment Map via PMREMGenerator + RoomEnvironment
+    // Lightweight translucent tint dome for seamless real-time Morning -> Day -> Sunset -> Cyberpunk Night sky transitions
+    this.skyOverlayMat = new THREE.MeshBasicMaterial({
+      color: 0x07091e,
+      side: THREE.BackSide,
+      transparent: true,
+      opacity: 0,
+      depthWrite: false,
+      fog: false
+    });
+    this.skyOverlayDome = new THREE.Mesh(new THREE.SphereGeometry(235, 16, 12), this.skyOverlayMat);
+    this.scene.add(this.skyOverlayDome);
+
+    // Studio IBL reflections via RoomEnvironment on every device
     const pmremGenerator = new THREE.PMREMGenerator(this.renderer);
     this.scene.environment = pmremGenerator.fromScene(new RoomEnvironment(), 0.04).texture;
     pmremGenerator.dispose();
 
-    // 4. Camera (3D third-person chase camera looking down the railway tracks)
     this.camera = new THREE.PerspectiveCamera(56, this.W / Math.max(1, this.H), 0.2, 260);
     this.camera.position.set(0, 5.2, 9.2);
     this.camera.lookAt(0, 1.9, -18);
 
-    // 5. Realistic Lighting Rig
-    // Cool sky / warm ground bounce
-    this.hemiLight = new THREE.HemisphereLight(0x88aad9, 0x5c3c2a, 0.95);
+    // Warm / Cool 3-point lighting rig (tight 1024 shadow frustum for Chrome 60 FPS)
+    this.hemiLight = new THREE.HemisphereLight(0x93c5fd, 0x785a3a, 1.05);
     this.scene.add(this.hemiLight);
 
-    // Warm golden-hour sunlight with high-res PCFSoftShadowMap
-    this.sunLight = new THREE.DirectionalLight(0xffd6a0, 3.0);
-    this.sunLight.position.set(16, 20, -28);
-    this.sunLight.target.position.set(0, 0, -18);
-    this.sunLight.castShadow = true;
-    this.sunLight.shadow.mapSize.set(2048, 2048);
-    this.sunLight.shadow.camera.near = 2;
-    this.sunLight.shadow.camera.far = 120;
-    this.sunLight.shadow.camera.left = -22;
-    this.sunLight.shadow.camera.right = 22;
-    this.sunLight.shadow.camera.top = 34;
-    this.sunLight.shadow.camera.bottom = -28;
+    this.sunLight = new THREE.DirectionalLight(0xffe8b0, 3.0);
+    this.sunLight.position.set(16, 22, -26);
+    this.sunLight.target.position.set(0, 0, -14);
+    this.sunLight.castShadow = !this.isSoftwareGl;
+    this.sunLight.shadow.mapSize.set(1024, 1024);
+    this.sunLight.shadow.camera.near = 4;
+    this.sunLight.shadow.camera.far = 68;
+    this.sunLight.shadow.camera.left = -16;
+    this.sunLight.shadow.camera.right = 16;
+    this.sunLight.shadow.camera.top = 26;
+    this.sunLight.shadow.camera.bottom = -18;
     this.sunLight.shadow.bias = -0.0005;
     this.sunLight.shadow.normalBias = 0.03;
-    this.sunLight.shadow.radius = 2.5;
     this.scene.add(this.sunLight, this.sunLight.target);
 
-    // Subtle cool rim/fill light from rear-left for strong silhouette separation
-    const rimLight = new THREE.DirectionalLight(0x7ca2de, 0.7);
-    rimLight.position.set(-14, 10, 16);
-    this.scene.add(rimLight);
+    this.rimLight = new THREE.DirectionalLight(0x7ca2de, 0.78);
+    this.rimLight.position.set(-14, 10, 16);
+    this.scene.add(this.rimLight);
 
-    // Glowing Sun Disc in the distant sunset horizon
+    // Sun / Blood Moon Disc
     this.sunDisc = new THREE.Mesh(
-      new THREE.CircleGeometry(14, 32),
-      new THREE.MeshBasicMaterial({ color: 0xffe4a8, fog: false })
+      new THREE.CircleGeometry(14, 36),
+      new THREE.MeshBasicMaterial({ color: 0xfff3b0, fog: false })
     );
-    this.sunDisc.position.set(12, 18, -195);
+    this.sunDisc.position.set(12, 20, -195);
     this.scene.add(this.sunDisc);
 
-    // 6. Build Static & Instanced Railway World + Theme Weather
+    this.eclipseCore = new THREE.Mesh(
+      new THREE.CircleGeometry(12.2, 32),
+      new THREE.MeshBasicMaterial({ color: 0x0a0205, fog: false })
+    );
+    this.eclipseCore.position.set(12, 20, -193.5);
+    this.eclipseCore.visible = false;
+    this.scene.add(this.eclipseCore);
+
+    // Post-Rain 3D Rainbow Arc
+    this.rainbowArc = new THREE.Group();
+    const rbColors = [0xef4444, 0xf97316, 0xfacc15, 0x22c55e, 0x3b82f6, 0x8b5cf6];
+    rbColors.forEach((col, i) => {
+      const band = new THREE.Mesh(
+        new THREE.TorusGeometry(62 - i * 1.65, 0.85, 6, 48, Math.PI),
+        new THREE.MeshBasicMaterial({ color: col, transparent: true, opacity: 0.34, fog: false })
+      );
+      this.rainbowArc.add(band);
+    });
+    this.rainbowArc.position.set(0, -4, -170);
+    this.rainbowArc.visible = false;
+    this.scene.add(this.rainbowArc);
+
+    // Animated Aurora Borealis Ribbons
+    this.auroraGroup = new THREE.Group();
+    const auroraCols = [0x10b981, 0x22d3ee, 0x818cf8];
+    auroraCols.forEach((col, i) => {
+      const ribbon = new THREE.Mesh(
+        new THREE.PlaneGeometry(180, 26, 20, 1),
+        new THREE.MeshBasicMaterial({
+          color: col,
+          transparent: true,
+          opacity: 0.24,
+          side: THREE.DoubleSide,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false,
+          fog: false
+        })
+      );
+      ribbon.position.set((i - 1) * 26, 36 + i * 7, -155 - i * 12);
+      ribbon.rotation.z = (i - 1) * 0.14;
+      ribbon.userData.baseY = ribbon.position.y;
+      ribbon.userData.phase = i * 1.8;
+      this.auroraGroup.add(ribbon);
+    });
+    this.auroraGroup.visible = false;
+    this.scene.add(this.auroraGroup);
+
     this.buildEnvironment();
     this.buildWeather();
 
-    // 7. Player Rig
-    this.playerRig = createPlayerRig(
-      {
-        id: 'veer',
-        name: 'Veer',
-        subtitle: '',
-        emoji: '',
-        shirtColor: '#ff9933',
-        capColor: '#138808',
-        pantColor: '#f4ede2',
-        cost: 0,
-        unlocked: true,
-        perk: ''
-      },
-      this.mats
-    );
+    this.playerRig = createPlayerRig(CHARACTERS[0], this.mats);
+    this.activeCharId = CHARACTERS[0].id;
     this.scene.add(this.playerRig.group);
+
     this.chaserRig = createChaserRig(this.mats);
     this.chaserRig.group.position.set(0, 0, 2.8);
     this.scene.add(this.chaserRig.group);
     this.scene.add(this.particleGroup);
 
-    // 8. Post-Processing Stack (EffectComposer + RenderPass + subtle UnrealBloomPass + OutputPass)
+    // Post-processing Bloom at quarter resolution (identical glow, 4x faster on Chrome!)
     if (!this.isSoftwareGl) {
       try {
         this.composer = new EffectComposer(this.renderer);
@@ -279,10 +353,10 @@ export class GameRenderer {
         this.composer.setSize(this.W, this.H);
         this.composer.addPass(new RenderPass(this.scene, this.camera));
         this.bloomPass = new UnrealBloomPass(
-          new THREE.Vector2(Math.max(1, Math.floor(this.W / 2)), Math.max(1, Math.floor(this.H / 2))),
-          0.24,
-          0.42,
-          0.92
+          new THREE.Vector2(Math.max(1, Math.floor(this.W / 4)), Math.max(1, Math.floor(this.H / 4))),
+          0.26,
+          0.44,
+          0.86
         );
         this.composer.addPass(this.bloomPass);
         this.composer.addPass(new OutputPass());
@@ -291,6 +365,21 @@ export class GameRenderer {
         this.composer = null;
         this.bloomPass = null;
       }
+    }
+  }
+
+  public setQualityMode(mode: 'ultra' | 'smooth') {
+    this.qualityMode = mode;
+    if (this.fallback || !this.renderer) return;
+    if (this.isSoftwareGl) return;
+    const targetDpr = mode === 'smooth' ? 1 : Math.min(window.devicePixelRatio || 1, 1.5);
+    this.renderer.setPixelRatio(targetDpr);
+    this.renderer.setSize(this.W, this.H, false);
+    this.renderer.shadowMap.enabled = mode === 'ultra';
+    this.sunLight.castShadow = mode === 'ultra';
+    if (this.composer) {
+      this.composer.setPixelRatio(targetDpr);
+      this.composer.setSize(this.W, this.H);
     }
   }
 
@@ -305,14 +394,13 @@ export class GameRenderer {
   }
 
   private buildEnvironment() {
-    // Ground outer terrain extending to horizon fog
     this.outerGroundMat = new THREE.MeshStandardMaterial({
-      color: 0x3b2f2c,
+      color: 0x5c5340,
       roughness: 0.94,
       metalness: 0.02
     });
     const outerGround = new THREE.Mesh(
-      new THREE.PlaneGeometry(180, TRACK_LEN + 100),
+      new THREE.PlaneGeometry(190, TRACK_LEN + 110),
       this.outerGroundMat
     );
     outerGround.rotation.x = -Math.PI / 2;
@@ -320,13 +408,13 @@ export class GameRenderer {
     outerGround.receiveShadow = true;
     this.scene.add(outerGround);
 
-    // Distant Layered Mountain Range / Skyline Peaks behind fog horizon
+    // Distant Layered Mountain Range
     this.mountainGroup = new THREE.Group();
     const peakMat = new THREE.MeshStandardMaterial({ color: 0x3b3554, roughness: 0.95, metalness: 0.05 });
     const snowCapMat = new THREE.MeshStandardMaterial({ color: 0xf1f5f9, roughness: 0.78, metalness: 0.05 });
     for (let i = 0; i < 14; i++) {
       const px = -105 + i * 16 + ((i * 7) % 5) * 1.4;
-      const h = 22 + ((i * 13) % 7) * 5.2;
+      const h = 24 + ((i * 13) % 7) * 5.2;
       const r = 14 + ((i * 5) % 4) * 3.5;
       const peak = new THREE.Mesh(new THREE.ConeGeometry(r, h, 5), peakMat);
       peak.position.set(px, h * 0.42 - 3, -155 - (i % 3) * 14);
@@ -341,21 +429,22 @@ export class GameRenderer {
     }
     this.scene.add(this.mountainGroup);
 
-    // Raised textured gravel ballast bed beneath the 3 railway tracks
+    // Gravel ballast bed with full PBR normal + bump + roughness maps
     this.ballastMat = new THREE.MeshStandardMaterial({
       map: this.textures.ballastColor,
       bumpMap: this.textures.ballastBump,
       bumpScale: 0.14,
+      normalMap: this.textures.ballastNormal,
+      normalScale: new THREE.Vector2(1.05, 1.05),
       roughnessMap: this.textures.ballastRough,
-      roughness: 0.96,
+      roughness: 0.94,
       metalness: 0.04
     });
-    this.ballastMesh = new THREE.Mesh(new THREE.BoxGeometry(11.6, 0.24, TRACK_LEN), this.ballastMat);
-    this.ballastMesh.position.set(0, -0.11, -TRACK_LEN / 2 + 22);
-    this.ballastMesh.receiveShadow = true;
-    this.scene.add(this.ballastMesh);
+    const ballastMesh = new THREE.Mesh(new THREE.BoxGeometry(11.6, 0.24, TRACK_LEN), this.ballastMat);
+    ballastMesh.position.set(0, -0.11, -TRACK_LEN / 2 + 22);
+    ballastMesh.receiveShadow = true;
+    this.scene.add(ballastMesh);
 
-    // Concrete drainage curbs flanking the ballast bed for crisp railway framing
     for (const side of [-1, 1]) {
       const curb = new THREE.Mesh(new THREE.BoxGeometry(0.45, 0.36, TRACK_LEN), this.mats.concrete);
       curb.position.set(side * 6.0, -0.05, -TRACK_LEN / 2 + 22);
@@ -363,14 +452,14 @@ export class GameRenderer {
       this.scene.add(curb);
     }
 
-    // Instanced Concrete Sleepers (ties)
+    // Instanced concrete sleepers
     const sleeperGeo = new THREE.BoxGeometry(10.2, 0.14, 0.42);
     this.sleepersMesh = new THREE.InstancedMesh(sleeperGeo, this.mats.concrete, SLEEPER_COUNT);
     this.sleepersMesh.receiveShadow = true;
     this.sleepersMesh.frustumCulled = false;
     this.scene.add(this.sleepersMesh);
 
-    // Continuous Steel Rails + Catenary Overhead Wires for all 3 lanes
+    // Metallic rails + overhead catenary wires for all 3 lanes
     const railGeo = new THREE.BoxGeometry(0.14, 0.18, TRACK_LEN);
     const wireGeo = new THREE.BoxGeometry(0.035, 0.035, TRACK_LEN);
     for (const lane of [-1, 0, 1]) {
@@ -378,7 +467,6 @@ export class GameRenderer {
       for (const ro of [-0.74, 0.74]) {
         const rail = new THREE.Mesh(railGeo, this.mats.brushedSteel);
         rail.position.set(lx + ro, 0.14, -TRACK_LEN / 2 + 22);
-        rail.castShadow = true;
         rail.receiveShadow = true;
         this.scene.add(rail);
       }
@@ -387,7 +475,7 @@ export class GameRenderer {
       this.scene.add(wire);
     }
 
-    // Overhead Electric Traction Masts (OHE portals)
+    // Overhead OHE Masts
     for (let i = 0; i < OHE_COUNT; i++) {
       const mast = createOHEMastGroup(this.mats);
       mast.position.z = -i * OHE_SPACING;
@@ -395,212 +483,196 @@ export class GameRenderer {
       this.oheMasts.push(mast);
     }
 
-    // Trackside Indian Buildings along both embankments
+    // Trackside cityscape buildings
     for (let i = 0; i < BUILDING_PAIRS; i++) {
       const zBase = -i * BUILDING_SPACING;
       const left = createBuildingGroup(i * 7 + 3, this.textures, this.mats);
       const right = createBuildingGroup(i * 11 + 5, this.textures, this.mats);
-      left.position.set(-9.6 - (i % 2) * 1.1, 0, zBase);
-      right.position.set(9.6 + ((i + 1) % 2) * 1.1, 0, zBase);
+      left.position.set(-10.8 - (i % 2) * 1.1, 0, zBase);
+      right.position.set(10.8 + ((i + 1) % 2) * 1.1, 0, zBase);
       this.scene.add(left, right);
       this.buildingRows.push({ zBase, left, right });
     }
 
-    // Instanced Embankment Rocks with ±15% scale & subtle tint variation
-    const rockGeo = new THREE.DodecahedronGeometry(0.28, 1);
-    const rockMat = new THREE.MeshStandardMaterial({ roughness: 0.9, metalness: 0.05, color: 0xffffff });
-    this.rocksMesh = new THREE.InstancedMesh(rockGeo, rockMat, ROCK_COUNT);
-    this.rocksMesh.frustumCulled = false;
-    this.rocksMesh.receiveShadow = true;
+    // Dynamic Train Station Platform + Two Frequent Atmospheric Tunnels
+    this.stationGroup = createStationGroup(this.textures, this.mats);
+    this.stationGroup.position.set(0, 0, -40);
+    this.scene.add(this.stationGroup);
+
+    const tunA = createTunnelGroup(this.mats);
+    tunA.position.set(0, 0, -95);
+    const tunB = createTunnelGroup(this.mats);
+    tunB.position.set(0, 0, -155);
+    this.scene.add(tunA, tunB);
+    this.tunnelGroups.push(tunA, tunB);
+
+    // Internal dynamic PointLight illuminating tunnel arches & glossy trains
+    this.tunnelLight = new THREE.PointLight(0x38bdf8, 0, 32, 1.4);
+    this.tunnelLight.position.set(0, 5.2, -3);
+    this.scene.add(this.tunnelLight);
+
+    // Embankment rocks & grass tufts
     const rand = (s: number) => {
       const x = Math.sin(s * 127.1 + 311.7) * 43758.5453123;
       return x - Math.floor(x);
     };
+    this.rocksMesh = new THREE.InstancedMesh(
+      new THREE.DodecahedronGeometry(0.28, 1),
+      new THREE.MeshStandardMaterial({ roughness: 0.9, metalness: 0.05, color: 0xffffff }),
+      ROCK_COUNT
+    );
+    this.rocksMesh.frustumCulled = false;
+    this.rocksMesh.receiveShadow = true;
     for (let i = 0; i < ROCK_COUNT; i++) {
       const side = i % 2 === 0 ? -1 : 1;
-      const x = side * (5.8 + rand(i * 3.3) * 2.2);
-      const z = rand(i * 7.1) * 140;
-      const s = 0.65 + rand(i * 5.9) * 0.95;
       const shade = 0.28 + rand(i * 11.7) * 0.24;
       _color.setRGB(shade + 0.05, shade, shade - 0.02);
       this.rocksMesh.setColorAt(i, _color);
-      this.rockOffsets.push({ x, z, s, rot: rand(i * 2.1) * Math.PI * 2, color: shade });
+      this.rockOffsets.push({ x: side * (5.8 + rand(i * 3.3) * 2.2), z: rand(i * 7.1) * 140, s: 0.65 + rand(i * 5.9) * 0.95, rot: rand(i * 2.1) * Math.PI * 2 });
     }
     if (this.rocksMesh.instanceColor) this.rocksMesh.instanceColor.needsUpdate = true;
     this.scene.add(this.rocksMesh);
 
-    // Instanced Grass Tuft Blades along outer railway banks
     const bladeGeo = new THREE.ConeGeometry(0.11, 0.72, 4);
     bladeGeo.translate(0, 0.36, 0);
-    const grassMat = new THREE.MeshStandardMaterial({ roughness: 0.85, metalness: 0.02, color: 0xffffff });
-    this.grassMesh = new THREE.InstancedMesh(bladeGeo, grassMat, GRASS_COUNT);
+    this.grassMesh = new THREE.InstancedMesh(
+      bladeGeo,
+      new THREE.MeshStandardMaterial({ roughness: 0.85, metalness: 0.02, color: 0xffffff }),
+      GRASS_COUNT
+    );
     this.grassMesh.frustumCulled = false;
     for (let i = 0; i < GRASS_COUNT; i++) {
       const side = i % 2 === 0 ? -1 : 1;
-      const x = side * (6.1 + rand(i * 4.7 + 99) * 3.6);
-      const z = rand(i * 9.3 + 17) * 140;
-      const s = 0.6 + rand(i * 6.5 + 31) * 0.9;
       const gTone = 0.28 + rand(i * 8.1) * 0.22;
       _color.setRGB(gTone * 0.75, gTone * 1.15, gTone * 0.42);
       this.grassMesh.setColorAt(i, _color);
-      this.grassOffsets.push({ x, z, s, rot: rand(i * 3.9) * Math.PI, color: gTone });
+      this.grassOffsets.push({ x: side * (6.1 + rand(i * 4.7 + 99) * 3.6), z: rand(i * 9.3 + 17) * 140, s: 0.6 + rand(i * 6.5 + 31) * 0.9, rot: rand(i * 3.9) * Math.PI });
     }
     if (this.grassMesh.instanceColor) this.grassMesh.instanceColor.needsUpdate = true;
     this.scene.add(this.grassMesh);
   }
 
   private buildWeather() {
-    // Monsoon Mumbai heavy angled rain streaks (LineSegments)
-    const rainCount = 340;
+    // 1. Rain / Acid Rain / Thunder Streaks
+    const rainCount = 420;
     const positions = new Float32Array(rainCount * 6);
     for (let i = 0; i < rainCount; i++) {
       this.rainSeeds.push({
-        x: (Math.random() - 0.5) * 34,
-        y: Math.random() * 19,
-        z: -Math.random() * 68 + 10,
-        spd: 22 + Math.random() * 14,
-        len: 0.85 + Math.random() * 0.75
+        x: (Math.random() - 0.5) * 36,
+        y: Math.random() * 20,
+        z: -Math.random() * 72 + 10,
+        spd: 24 + Math.random() * 14,
+        len: 0.9 + Math.random() * 0.85
       });
     }
     const rainGeo = new THREE.BufferGeometry();
     rainGeo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
-    const rainMat = new THREE.LineBasicMaterial({ color: 0xcbeafe, transparent: true, opacity: 0.52 });
-    this.rainLines = new THREE.LineSegments(rainGeo, rainMat);
+    this.rainMat = new THREE.LineBasicMaterial({ color: 0xcbeafe, transparent: true, opacity: 0.58 });
+    this.rainLines = new THREE.LineSegments(rainGeo, this.rainMat);
     this.rainLines.visible = false;
     this.rainLines.frustumCulled = false;
     this.scene.add(this.rainLines);
 
-    // Monsoon ground raindrop splash ripples along track ballast
-    const splashCount = 42;
+    // 2. Wet ground splash ripples
+    const splashCount = 48;
     const splashGeo = new THREE.RingGeometry(0.18, 0.26, 16);
     splashGeo.rotateX(-Math.PI / 2);
-    const splashMat = new THREE.MeshBasicMaterial({
-      color: 0xe0f2fe,
-      transparent: true,
-      opacity: 0.42,
-      depthWrite: false
-    });
-    this.splashMesh = new THREE.InstancedMesh(splashGeo, splashMat, splashCount);
+    this.splashMesh = new THREE.InstancedMesh(
+      splashGeo,
+      new THREE.MeshBasicMaterial({ color: 0xe0f2fe, transparent: true, opacity: 0.45, depthWrite: false }),
+      splashCount
+    );
     this.splashMesh.visible = false;
     this.splashMesh.frustumCulled = false;
     for (let i = 0; i < splashCount; i++) {
-      this.splashSeeds.push({
-        x: (Math.random() - 0.5) * 11,
-        z: -Math.random() * 42 + 6,
-        phase: Math.random(),
-        spd: 1.5 + Math.random() * 1.4
-      });
+      this.splashSeeds.push({ x: (Math.random() - 0.5) * 11, z: -Math.random() * 44 + 6, phase: Math.random(), spd: 1.5 + Math.random() * 1.4 });
     }
     this.scene.add(this.splashMesh);
 
-    // Fiesta Nights floating confetti (InstancedMesh)
-    const confCount = 110;
-    const confGeo = new THREE.PlaneGeometry(0.24, 0.14);
-    const confMat = new THREE.MeshBasicMaterial({ side: THREE.DoubleSide });
-    this.confettiMesh = new THREE.InstancedMesh(confGeo, confMat, confCount);
-    this.confettiMesh.visible = false;
-    this.confettiMesh.frustumCulled = false;
-    const palette = [0xff595e, 0xffca3a, 0x8ac926, 0x1982c4, 0xf15bb5, 0xffffff];
-    for (let i = 0; i < confCount; i++) {
-      this.confettiSeeds.push({
-        x: (Math.random() - 0.5) * 24,
-        y: 1 + Math.random() * 12,
-        z: -Math.random() * 55 + 8,
-        spd: 1.6 + Math.random() * 1.8,
-        phase: Math.random() * Math.PI * 2
+    // 3. Tumbling plane particles (Autumn Leaves / Cherry Blossom Petals)
+    const leafCount = 150;
+    this.leafMat = new THREE.MeshBasicMaterial({ side: THREE.DoubleSide });
+    this.leafMesh = new THREE.InstancedMesh(new THREE.PlaneGeometry(0.28, 0.16), this.leafMat, leafCount);
+    this.leafMesh.visible = false;
+    this.leafMesh.frustumCulled = false;
+    for (let i = 0; i < leafCount; i++) {
+      this.leafSeeds.push({
+        x: (Math.random() - 0.5) * 28,
+        y: Math.random() * 14,
+        z: -Math.random() * 60 + 8,
+        spd: 1.4 + Math.random() * 1.8,
+        phase: Math.random() * Math.PI * 2,
+        drift: 0.8 + Math.random() * 1.4
       });
-      _color.setHex(palette[i % palette.length]);
-      this.confettiMesh.setColorAt(i, _color);
     }
-    if (this.confettiMesh.instanceColor) this.confettiMesh.instanceColor.needsUpdate = true;
-    this.scene.add(this.confettiMesh);
+    this.scene.add(this.leafMesh);
 
-    // Himalaya Snow soft feathered drifting snowflakes (Points with CanvasTexture)
-    const snowCount = 360;
-    const snowPos = new Float32Array(snowCount * 3);
-    for (let i = 0; i < snowCount; i++) {
-      const sx = (Math.random() - 0.5) * 34;
-      const sy = Math.random() * 19;
-      const sz = -Math.random() * 72 + 10;
-      snowPos[i * 3] = sx;
-      snowPos[i * 3 + 1] = sy;
-      snowPos[i * 3 + 2] = sz;
-      this.snowSeeds.push({ x: sx, y: sy, z: sz, spd: 1.8 + Math.random() * 2.6, phase: Math.random() * Math.PI * 2 });
+    // 4. Soft feathered drifting points (Snow / Sand / Embers / Neon / Blood / Cosmic Stars / Fog)
+    const dCount = 420;
+    const dPos = new Float32Array(dCount * 3);
+    const dCol = new Float32Array(dCount * 3);
+    for (let i = 0; i < dCount; i++) {
+      const dx = (Math.random() - 0.5) * 38;
+      const dy = Math.random() * 20;
+      const dz = -Math.random() * 76 + 10;
+      dPos[i * 3] = dx; dPos[i * 3 + 1] = dy; dPos[i * 3 + 2] = dz;
+      dCol[i * 3] = 1; dCol[i * 3 + 1] = 1; dCol[i * 3 + 2] = 1;
+      this.driftSeeds.push({ x: dx, y: dy, z: dz, spd: 1.6 + Math.random() * 2.8, phase: Math.random() * Math.PI * 2, vx: (Math.random() - 0.5) * 2.2 });
     }
-    const snowGeo = new THREE.BufferGeometry();
-    snowGeo.setAttribute('position', new THREE.BufferAttribute(snowPos, 3));
-    const snowMat = new THREE.PointsMaterial({
-      map: this.textures.snowflakeTex,
-      color: 0xf8fbff,
-      size: 0.42,
-      transparent: true,
-      opacity: 0.92,
-      depthWrite: false
-    });
-    this.snowPoints = new THREE.Points(snowGeo, snowMat);
-    this.snowPoints.visible = false;
-    this.snowPoints.frustumCulled = false;
-    this.scene.add(this.snowPoints);
-
-    // Neon Night glowing cyan/magenta drifting sparks (Points)
-    const neonCount = 180;
-    const neonPos = new Float32Array(neonCount * 3);
-    const neonColors = new Float32Array(neonCount * 3);
-    const nPalette = [0x00f5d4, 0xf72585, 0x4cc9f0, 0xfee440];
-    for (let i = 0; i < neonCount; i++) {
-      const nx = (Math.random() - 0.5) * 28;
-      const ny = Math.random() * 15;
-      const nz = -Math.random() * 62 + 8;
-      neonPos[i * 3] = nx;
-      neonPos[i * 3 + 1] = ny;
-      neonPos[i * 3 + 2] = nz;
-      _color.setHex(nPalette[i % nPalette.length]);
-      neonColors[i * 3] = _color.r;
-      neonColors[i * 3 + 1] = _color.g;
-      neonColors[i * 3 + 2] = _color.b;
-      this.neonSeeds.push({ x: nx, y: ny, z: nz, spd: 1.5 + Math.random() * 2.4, phase: Math.random() * Math.PI * 2 });
-    }
-    const neonGeo = new THREE.BufferGeometry();
-    neonGeo.setAttribute('position', new THREE.BufferAttribute(neonPos, 3));
-    neonGeo.setAttribute('color', new THREE.BufferAttribute(neonColors, 3));
-    const neonMat = new THREE.PointsMaterial({
+    const dGeo = new THREE.BufferGeometry();
+    dGeo.setAttribute('position', new THREE.BufferAttribute(dPos, 3));
+    dGeo.setAttribute('color', new THREE.BufferAttribute(dCol, 3));
+    this.driftMat = new THREE.PointsMaterial({
       map: this.textures.snowflakeTex,
       vertexColors: true,
-      size: 0.42,
+      size: 0.45,
       transparent: true,
-      opacity: 0.92,
-      blending: THREE.AdditiveBlending,
+      opacity: 0.9,
       depthWrite: false
     });
-    this.neonPoints = new THREE.Points(neonGeo, neonMat);
-    this.neonPoints.visible = false;
-    this.neonPoints.frustumCulled = false;
-    this.scene.add(this.neonPoints);
+    this.driftPoints = new THREE.Points(dGeo, this.driftMat);
+    this.driftPoints.visible = false;
+    this.driftPoints.frustumCulled = false;
+    this.scene.add(this.driftPoints);
   }
 
-  private getSkyTexture(theme: ThemeConfig): THREE.CanvasTexture {
-    const cached = this.skyCache.get(theme.id);
+  private getSkyTexture(w: WeatherConfig): THREE.CanvasTexture {
+    const cached = this.skyCache.get(w.id);
     if (cached) return cached;
     const c = document.createElement('canvas');
     c.width = 512;
     c.height = 256;
     const ctx = c.getContext('2d')!;
     const grad = ctx.createLinearGradient(0, 0, 0, c.height);
-    grad.addColorStop(0, theme.skyTop);
-    grad.addColorStop(0.45, theme.skyMid);
-    grad.addColorStop(0.56, theme.skyHorizon);
-    grad.addColorStop(1, theme.skyTop);
+    grad.addColorStop(0, w.skyTop);
+    grad.addColorStop(0.44, w.skyMid);
+    grad.addColorStop(0.56, w.skyHorizon);
+    grad.addColorStop(1, w.skyTop);
     ctx.fillStyle = grad;
     ctx.fillRect(0, 0, c.width, c.height);
-    // Soft painted atmospheric stratus clouds across upper sky hemisphere
-    for (let i = 0; i < 20; i++) {
+
+    // Night starfield for dark celestial skies
+    if (w.id === 'cosmic_starfall' || w.id === 'aurora_borealis' || w.id === 'neon_night' || w.id === 'blood_moon') {
+      for (let i = 0; i < 160; i++) {
+        const sx = (i * 97) % 512;
+        const sy = (i * 53) % 120;
+        const r = i % 7 === 0 ? 1.8 : 0.9;
+        ctx.fillStyle = `rgba(255,255,255,${0.35 + (i % 5) * 0.14})`;
+        ctx.beginPath();
+        ctx.arc(sx, sy, r, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+
+    // Soft atmospheric clouds
+    for (let i = 0; i < 18; i++) {
       const cx = ((i * 73) % 480) + 16;
-      const cy = 28 + ((i * 41) % 86);
-      const cw = 34 + (i % 5) * 18;
+      const cy = 30 + ((i * 41) % 84);
+      const cw = 36 + (i % 5) * 18;
       const ch = 4 + (i % 3) * 4;
       const cg = ctx.createLinearGradient(cx, cy - ch, cx, cy + ch);
       cg.addColorStop(0, 'rgba(255,255,255,0.03)');
-      cg.addColorStop(1, theme.id === 'cyber' ? 'rgba(0,245,212,0.16)' : 'rgba(255,244,226,0.22)');
+      cg.addColorStop(1, 'rgba(255,244,230,0.2)');
       ctx.fillStyle = cg;
       ctx.beginPath();
       ctx.ellipse(cx, cy, cw, ch, 0, 0, Math.PI * 2);
@@ -609,87 +681,133 @@ export class GameRenderer {
     const tex = new THREE.CanvasTexture(c);
     tex.colorSpace = THREE.SRGBColorSpace;
     tex.mapping = THREE.EquirectangularReflectionMapping;
-    this.skyCache.set(theme.id, tex);
+    this.skyCache.set(w.id, tex);
     return tex;
   }
 
-  private applyTheme(theme: ThemeConfig) {
-    if (this.currentThemeId === theme.id) return;
-    this.currentThemeId = theme.id;
+  private applyWeather(w: WeatherConfig) {
+    if (this.currentWeatherId === w.id) return;
+    this.currentWeatherId = w.id;
 
-    this.scene.background = this.getSkyTexture(theme);
+    this.scene.background = this.getSkyTexture(w);
+    this.renderer.toneMappingExposure = w.exposure;
     if (this.scene.fog instanceof THREE.FogExp2) {
-      this.scene.fog.color.setHex(theme.fogHex);
-      this.scene.fog.density =
-        theme.id === 'mumbai'
-          ? 0.0135
-          : theme.id === 'himalaya'
-          ? 0.0125
-          : theme.id === 'cyber'
-          ? 0.0118
-          : 0.0108;
-    }
-    this.hemiLight.color.setHex(theme.hemiSkyHex);
-    this.hemiLight.groundColor.setHex(theme.hemiGroundHex);
-    this.sunLight.color.setHex(theme.dirColorHex);
-    this.sunLight.intensity = theme.dirIntensity;
-    (this.sunDisc.material as THREE.MeshBasicMaterial).color.setHex(theme.sunHex);
-
-    // Theme-driven ground & ballast atmosphere (snow, wet monsoon, neon night, golden dust)
-    if (theme.id === 'himalaya') {
-      this.outerGroundMat.color.setHex(0xcbd5e1);
-      this.ballastMat.color.setHex(0xdbeafe);
-      this.ballastMat.roughness = 0.72;
-    } else if (theme.id === 'mumbai') {
-      this.outerGroundMat.color.setHex(0x1f2d38);
-      this.ballastMat.color.setHex(0x8899a6);
-      this.ballastMat.roughness = 0.42;
-    } else if (theme.id === 'cyber') {
-      this.outerGroundMat.color.setHex(0x120a2a);
-      this.ballastMat.color.setHex(0x6d5fa8);
-      this.ballastMat.roughness = 0.36;
-    } else if (theme.id === 'fiesta') {
-      this.outerGroundMat.color.setHex(0x3a2042);
-      this.ballastMat.color.setHex(0xe2c7b8);
-      this.ballastMat.roughness = 0.88;
-    } else {
-      this.outerGroundMat.color.setHex(0x3b2f2c);
-      this.ballastMat.color.setHex(0xffffff);
-      this.ballastMat.roughness = 0.96;
+      this.scene.fog.color.setHex(w.fogHex);
+      this.scene.fog.density = w.fogDensity;
     }
 
-    // Show snow-capped mountain peaks clearly in Himalaya Snow, subtle silhouette elsewhere
+    this.hemiLight.color.setHex(w.hemiSkyHex);
+    this.hemiLight.groundColor.setHex(w.hemiGroundHex);
+    this.sunLight.color.setHex(w.dirColorHex);
+    this.sunLight.intensity = w.dirIntensity;
+    (this.sunDisc.material as THREE.MeshBasicMaterial).color.setHex(w.sunHex);
+    this.eclipseCore.visible = w.id === 'blood_moon';
+    this.rainbowArc.visible = w.id === 'rainbow_mist';
+    this.auroraGroup.visible = w.id === 'aurora_borealis';
+
+    this.outerGroundMat.color.setHex(w.groundHex);
+    this.ballastMat.color.setHex(w.ballastHex);
+    this.ballastMat.roughness = w.ballastRoughness;
+
+    this.mats.brushedSteel.roughness = w.wetRails ? 0.12 : 0.28;
+    this.mats.brushedSteel.metalness = w.wetRails ? 0.98 : 0.92;
+
     this.mountainGroup.children.forEach((ch) => {
       if (ch.name === 'snowCap') {
-        ch.visible = theme.id === 'himalaya';
+        ch.visible = w.id === 'arctic_blizzard' || w.id === 'winter_fog';
       } else {
-        const mm = (ch as THREE.Mesh).material as THREE.MeshStandardMaterial;
-        mm.color.setHex(
-          theme.id === 'himalaya' ? 0x64748b : theme.id === 'cyber' ? 0x240046 : 0x3b3554
-        );
+        ((ch as THREE.Mesh).material as THREE.MeshStandardMaterial).color.setHex(w.buildingPalette[0]);
       }
     });
 
-    // Glossy wet steel rails in Monsoon Mumbai, Himalaya Snow & Neon Night
-    this.mats.brushedSteel.roughness = theme.wetRails ? 0.14 : 0.28;
-    this.mats.brushedSteel.metalness = theme.wetRails ? 0.96 : 0.92;
-
-    // Retint trackside buildings to match selected city/festival theme
     for (const row of this.buildingRows) {
       for (const bldg of [row.left, row.right]) {
         const wallMat = bldg.userData.wallMat as THREE.MeshStandardMaterial | undefined;
         if (wallMat) {
           const idx = (wallMat.userData.paletteIndex as number) || 0;
-          wallMat.color.setHex(theme.buildingPalette[idx % theme.buildingPalette.length]);
+          wallMat.color.setHex(w.buildingPalette[idx % w.buildingPalette.length]);
         }
       }
     }
 
-    this.rainLines.visible = theme.weather === 'rain';
-    this.splashMesh.visible = theme.weather === 'rain';
-    this.confettiMesh.visible = theme.weather === 'confetti';
-    this.snowPoints.visible = theme.weather === 'snow';
-    this.neonPoints.visible = theme.weather === 'neon';
+    const mode = w.particleMode;
+    this.rainLines.visible = mode === 'rain' || mode === 'thunder' || mode === 'acid';
+    this.splashMesh.visible = mode === 'rain' || mode === 'thunder' || mode === 'acid' || mode === 'rainbow';
+    this.rainMat.color.setHex(mode === 'acid' ? 0xa3e635 : mode === 'thunder' ? 0xe0f2fe : 0xcbeafe);
+    (this.splashMesh.material as THREE.MeshBasicMaterial).color.setHex(mode === 'acid' ? 0x84cc16 : 0xe0f2fe);
+
+    // Leaves / Petals
+    const showLeaves = mode === 'leaves' || mode === 'petals';
+    this.leafMesh.visible = showLeaves;
+    if (showLeaves) {
+      const palette =
+        mode === 'petals'
+          ? [0xfbcfe8, 0xf9a8d4, 0xf472b6, 0xfff1f2]
+          : [0xf59e0b, 0xdc2626, 0xea580c, 0xfacc15];
+      for (let i = 0; i < this.leafSeeds.length; i++) {
+        _color.setHex(palette[i % palette.length]);
+        this.leafMesh.setColorAt(i, _color);
+      }
+      if (this.leafMesh.instanceColor) this.leafMesh.instanceColor.needsUpdate = true;
+    }
+
+    // Drifting point sprites (Snow, Sand, Embers, Neon, Aurora, Blood, Cosmic, Fog)
+    const showDrift =
+      mode === 'snow' ||
+      mode === 'sand' ||
+      mode === 'embers' ||
+      mode === 'neon' ||
+      mode === 'aurora' ||
+      mode === 'blood' ||
+      mode === 'cosmic' ||
+      mode === 'fog';
+    this.driftPoints.visible = showDrift;
+    if (showDrift) {
+      const colAttr = this.driftPoints.geometry.getAttribute('color') as THREE.BufferAttribute;
+      const arr = colAttr.array as Float32Array;
+      const paletteMap: Record<string, number[]> = {
+        snow: [0xffffff, 0xe0f2fe, 0xf8fafc],
+        sand: [0xfcd34d, 0xd97706, 0xfef3c7],
+        embers: [0xf97316, 0xef4444, 0xfde047],
+        neon: [0x00f5d4, 0xf72585, 0x4cc9f0, 0xfee440],
+        aurora: [0x34d399, 0x22d3ee, 0x818cf8],
+        blood: [0xff2a3c, 0xfb7185, 0xfef2f2],
+        cosmic: [0xf0abfc, 0x818cf8, 0xffffff, 0x38bdf8],
+        fog: [0xe2e8f0, 0xcbd5e1]
+      };
+      const pal = paletteMap[mode] || [0xffffff];
+      for (let i = 0; i < this.driftSeeds.length; i++) {
+        _color.setHex(pal[i % pal.length]);
+        arr[i * 3] = _color.r;
+        arr[i * 3 + 1] = _color.g;
+        arr[i * 3 + 2] = _color.b;
+      }
+      colAttr.needsUpdate = true;
+      this.driftMat.size = mode === 'fog' ? 1.85 : mode === 'cosmic' ? 0.55 : mode === 'embers' ? 0.38 : 0.48;
+      this.driftMat.opacity = mode === 'fog' ? 0.16 : 0.92;
+      this.driftMat.blending =
+        mode === 'neon' || mode === 'embers' || mode === 'cosmic' || mode === 'aurora'
+          ? THREE.AdditiveBlending
+          : THREE.NormalBlending;
+    }
+
+    sounds.setWeatherAmbience(w.ambience);
+  }
+
+  setShowcaseTrain(trainId: TrainId | null) {
+    if (this.fallback || !this.scene) return;
+    if (this.showcaseTrainId === trainId) return;
+    if (this.showcaseGroup) {
+      this.scene.remove(this.showcaseGroup);
+      this.disposeGroupUnique(this.showcaseGroup);
+      this.showcaseGroup = null;
+    }
+    this.showcaseTrainId = trainId;
+    if (trainId) {
+      this.showcaseGroup = createTrainGroup(trainId, 14, this.textures, this.mats);
+      this.showcaseGroup.position.set(0, 0, -6.5);
+      this.scene.add(this.showcaseGroup);
+    }
   }
 
   resize() {
@@ -698,49 +816,73 @@ export class GameRenderer {
     this.hz = this.H * 0.36;
     this.base = this.H * 0.86;
     this.LW = Math.min(this.W * 0.32, this.H * 0.27);
-
     if (this.fallback) {
       this.fallback.resize();
       return;
     }
-
     this.camera.aspect = this.W / Math.max(1, this.H);
     this.camera.updateProjectionMatrix();
     this.renderer.setSize(this.W, this.H, false);
-    if (this.composer) {
-      this.composer.setSize(this.W, this.H);
-    }
+    if (this.composer) this.composer.setSize(this.W, this.H);
     if (this.bloomPass) {
-      this.bloomPass.resolution.set(Math.max(1, Math.floor(this.W / 2)), Math.max(1, Math.floor(this.H / 2)));
+      this.bloomPass.resolution.set(Math.max(1, Math.floor(this.W / 4)), Math.max(1, Math.floor(this.H / 4)));
     }
   }
 
-  // Expose simple particle helpers (works seamlessly in both 3D WebGL and 2D fallback)
+  private acquireParticleMesh(geo: THREE.BufferGeometry, mat: THREE.Material): THREE.Mesh {
+    const recycled = this.particleFreeList.pop();
+    if (recycled) {
+      recycled.geometry = geo;
+      recycled.material = mat;
+      recycled.visible = true;
+      recycled.scale.set(1, 1, 1);
+      recycled.rotation.set(0, 0, 0);
+      return recycled;
+    }
+    const mesh = new THREE.Mesh(geo, mat);
+    this.particleGroup.add(mesh);
+    return mesh;
+  }
+
   spawnDust(laneX: number, jy: number, count = 3, isSlide = false) {
     if (this.fallback) {
       this.fallback.spawnDust(laneX, jy, count, isSlide);
       return;
     }
     const wx = laneX * LANE_WIDTH;
-    const wy = 0.16 + jy * 2.5;
+    const wy = 0.18 + jy * 2.5;
     for (let i = 0; i < count; i++) {
-      const mat = new THREE.MeshStandardMaterial({
-        color: 0xc2aa90,
-        roughness: 0.95,
-        transparent: true,
-        opacity: 0.65
-      });
-      const mesh = new THREE.Mesh(this.dustGeo, mat);
+      if (this.particlePool.length > 90) break;
+      const mesh = this.acquireParticleMesh(this.dustGeo, this.sharedDustMat);
       mesh.position.set(wx + (Math.random() - 0.5) * 0.7, wy, (Math.random() - 0.5) * 0.4);
-      this.particleGroup.add(mesh);
       this.particlePool.push({
         mesh,
         vx: (Math.random() - 0.5) * (isSlide ? 4.2 : 1.8),
         vy: 0.8 + Math.random() * 1.4,
         vz: 2.5 + Math.random() * 2.5,
-        life: 0.45,
-        maxLife: 0.45,
+        life: 0.42,
+        maxLife: 0.42,
         kind: 'dust'
+      });
+    }
+  }
+
+  spawnRailSparks(laneX: number, count = 5) {
+    if (this.fallback) return;
+    const wx = laneX * LANE_WIDTH;
+    for (let i = 0; i < count; i++) {
+      if (this.particlePool.length > 110) break;
+      const side = i % 2 === 0 ? -0.72 : 0.72;
+      const mesh = this.acquireParticleMesh(this.railSparkGeo, this.sharedRailSparkMat);
+      mesh.position.set(wx + side, 0.28, (Math.random() - 0.5) * 0.8);
+      this.particlePool.push({
+        mesh,
+        vx: (Math.random() - 0.5) * 5.2,
+        vy: 1.6 + Math.random() * 3.8,
+        vz: 5.5 + Math.random() * 7.5,
+        life: 0.34,
+        maxLife: 0.34,
+        kind: 'railSpark'
       });
     }
   }
@@ -752,25 +894,19 @@ export class GameRenderer {
     }
     const wx = laneX * LANE_WIDTH;
     const wy = 1.25 + jy * 2.5;
-    for (let i = 0; i < 10; i++) {
-      const mat = new THREE.MeshStandardMaterial({
-        color: 0xffe066,
-        emissive: 0xffb703,
-        emissiveIntensity: 3.2,
-        roughness: 0.15
-      });
-      const mesh = new THREE.Mesh(this.sparkGeo, mat);
+    for (let i = 0; i < 8; i++) {
+      if (this.particlePool.length > 110) break;
+      const mesh = this.acquireParticleMesh(this.sparkGeo, this.sharedSparkMat);
       mesh.position.set(wx, wy, 0);
-      this.particleGroup.add(mesh);
-      const ang = (i / 10) * Math.PI * 2;
-      const spd = 2.6 + Math.random() * 3.0;
+      const ang = (i / 8) * Math.PI * 2;
+      const spd = 2.6 + Math.random() * 2.8;
       this.particlePool.push({
         mesh,
         vx: Math.cos(ang) * spd,
         vy: Math.sin(ang) * spd + 1.2,
         vz: (Math.random() - 0.5) * 2.0,
-        life: 0.48,
-        maxLife: 0.48,
+        life: 0.44,
+        maxLife: 0.44,
         kind: 'spark'
       });
     }
@@ -783,26 +919,16 @@ export class GameRenderer {
     }
     const wx = laneX * LANE_WIDTH;
     const wy = 1.3 + jy * 2.5;
-    const palette = [0xff9933, 0xf8fafc, 0x1d4ed8, 0xb91c1c, 0xf59e0b];
-    for (let i = 0; i < 18; i++) {
-      const col = palette[i % palette.length];
-      const mat = new THREE.MeshStandardMaterial({
-        color: col,
-        emissive: col,
-        emissiveIntensity: 0.55,
-        roughness: 0.5,
-        metalness: 0.3
-      });
-      const mesh = new THREE.Mesh(this.debrisGeo, mat);
+    for (let i = 0; i < 14; i++) {
+      const mesh = this.acquireParticleMesh(this.debrisGeo, this.sharedDebrisMat);
       mesh.position.set(wx, wy, 0);
-      this.particleGroup.add(mesh);
       this.particlePool.push({
         mesh,
         vx: (Math.random() - 0.5) * 9.5,
         vy: 3.0 + Math.random() * 6.0,
         vz: (Math.random() - 0.5) * 6.5,
-        life: 0.85,
-        maxLife: 0.85,
+        life: 0.8,
+        maxLife: 0.8,
         kind: 'debris'
       });
     }
@@ -813,8 +939,8 @@ export class GameRenderer {
       const p = this.particlePool[i];
       p.life -= dt;
       if (p.life <= 0) {
-        this.particleGroup.remove(p.mesh);
-        (p.mesh.material as THREE.Material).dispose();
+        p.mesh.visible = false;
+        this.particleFreeList.push(p.mesh);
         this.particlePool.splice(i, 1);
         continue;
       }
@@ -822,23 +948,74 @@ export class GameRenderer {
       p.mesh.position.x += p.vx * dt;
       p.mesh.position.y += p.vy * dt;
       p.mesh.position.z += p.vz * dt;
-      if (p.kind === 'debris') {
+      if (p.kind === 'debris' || p.kind === 'railSpark') {
         p.vy -= 14 * dt;
         p.mesh.rotation.x += 7 * dt;
         p.mesh.rotation.y += 5 * dt;
         p.mesh.scale.setScalar(k);
       } else if (p.kind === 'dust') {
         p.mesh.scale.setScalar(1 + (1 - k) * 1.4);
-        (p.mesh.material as THREE.MeshStandardMaterial).opacity = k * 0.55;
       } else {
         p.mesh.scale.setScalar(k);
       }
     }
   }
 
-  /**
-   * Synchronizes and renders the entire 3D Three.js frame.
-   */
+  private getPoolKey(o: GameObject): string {
+    if (o.t === 'train') return `train:${o.trainId || 'city_metro'}:${Math.round(o.len / 2) * 2}`;
+    if (o.t === 'powerup') return `powerup:${o.pType || 'star'}`;
+    return o.t;
+  }
+
+  private acquireObjectGroup(o: GameObject): { group: THREE.Group; poolKey: string } {
+    const poolKey = this.getPoolKey(o);
+    const bucket = this.meshPools.get(poolKey);
+    if (bucket && bucket.length > 0) {
+      const reused = bucket.pop()!;
+      reused.visible = true;
+      return { group: reused, poolKey };
+    }
+    let group: THREE.Group;
+    if (o.t === 'train') {
+      const tid: TrainId = o.trainId || 'city_metro';
+      const roundedLen = Math.round(o.len / 2) * 2;
+      group = createTrainGroup(tid, Math.max(8, roundedLen * Z_SCALE), this.textures, this.mats);
+    } else if (o.t === 'low') {
+      group = createLowBarrierGroup(this.mats);
+    } else if (o.t === 'high') {
+      group = createHighBarrierGroup(this.mats);
+    } else if (o.t === 'signal') {
+      group = createSignalGroup(this.mats);
+    } else if (o.t === 'mystery') {
+      group = createMysteryBoxGroup(this.mats);
+    } else if (o.t === 'diamond') {
+      group = createDiamondGroup(this.mats);
+    } else if (o.t === 'spring') {
+      group = createSpringPadGroup(this.mats);
+    } else if (o.t === 'powerup') {
+      group = createPowerupGroup(o.icon || '⭐', o.color || '#ff9933', this.mats);
+    } else {
+      group = createCoinGroup(this.mats);
+    }
+    this.scene.add(group);
+    return { group, poolKey };
+  }
+
+  private releaseObjectGroup(entry: { group: THREE.Group; poolKey: string }) {
+    entry.group.visible = false;
+    let bucket = this.meshPools.get(entry.poolKey);
+    if (!bucket) {
+      bucket = [];
+      this.meshPools.set(entry.poolKey, bucket);
+    }
+    if (bucket.length < 18) {
+      bucket.push(entry.group);
+    } else {
+      this.scene.remove(entry.group);
+      this.disposeGroupUnique(entry.group);
+    }
+  }
+
   renderFrame(params: {
     dist: number;
     t: number;
@@ -846,6 +1023,7 @@ export class GameRenderer {
     speedRatio: number;
     px: number;
     jy: number;
+    vy: number;
     sl: number;
     tilt: number;
     run: number;
@@ -854,35 +1032,42 @@ export class GameRenderer {
     chaserDist: number;
     objs: GameObject[];
     character: Character;
-    theme: ThemeConfig;
+    theme: WeatherConfig;
     hasShield: boolean;
     hasBoots: boolean;
     hasJetpack: boolean;
     hasShieldBubble: boolean;
+    stumble?: number;
+    showcaseTrainId?: TrainId | null;
   }) {
     if (this.fallback) {
       this.fallback.renderFrame(params);
       return;
     }
+
     const {
-      dist, t, dt, speedRatio, px, jy, sl, tilt, run, shake, chaserX, chaserDist, objs,
-      character, theme, hasShield, hasBoots, hasJetpack, hasShieldBubble
+      dist, t, dt, speedRatio, px, jy, vy, sl, tilt, run, shake, chaserX, chaserDist, objs,
+      character, theme, hasShield, hasBoots, hasJetpack, hasShieldBubble, stumble = 0, showcaseTrainId
     } = params;
-    this.applyTheme(theme);
+
+    this.applyWeather(theme);
+    this.setShowcaseTrain(showcaseTrainId || null);
+
     const worldDist = dist * 1.4;
 
-    // 1. Scroll Ballast UV textures seamlessly
+    // 1. Scroll ballast & rail UV textures
     this.textures.ballastColor.offset.y = -(worldDist * 0.08) % 1;
     this.textures.ballastBump.offset.y = this.textures.ballastColor.offset.y;
+    this.textures.ballastNormal.offset.y = this.textures.ballastColor.offset.y;
     this.textures.ballastRough.offset.y = this.textures.ballastColor.offset.y;
     this.textures.steelColor.offset.y = -(worldDist * 0.08) % 1;
     this.textures.steelRough.offset.y = this.textures.steelColor.offset.y;
+    this.textures.steelNormal.offset.y = this.textures.steelColor.offset.y;
 
-    // 2. Update Instanced Concrete Sleepers
+    // 2. Scroll concrete sleepers
     const sleeperShift = worldDist % SLEEPER_SPACING;
     for (let i = 0; i < SLEEPER_COUNT; i++) {
-      const z = 14 - i * SLEEPER_SPACING + sleeperShift;
-      _vec3.set(0, 0.01, z);
+      _vec3.set(0, 0.01, 14 - i * SLEEPER_SPACING + sleeperShift);
       _quat.identity();
       _scale.set(1, 1, 1);
       _mat4.compose(_vec3, _quat, _scale);
@@ -890,7 +1075,7 @@ export class GameRenderer {
     }
     this.sleepersMesh.instanceMatrix.needsUpdate = true;
 
-    // 3. Scroll OHE Masts
+    // 3. Scroll OHE masts
     const totalOheSpan = OHE_COUNT * OHE_SPACING;
     for (let i = 0; i < OHE_COUNT; i++) {
       let z = 14 - ((i * OHE_SPACING - worldDist) % totalOheSpan);
@@ -899,7 +1084,125 @@ export class GameRenderer {
       this.oheMasts[i].position.z = z;
     }
 
-    // 4. Scroll Side Buildings
+    // 4. Scroll Station + Two Frequent Detailed Tunnels
+    const stZ = 24 - (((worldDist + 38) % WORLD_CYCLE) + WORLD_CYCLE) % WORLD_CYCLE;
+    this.stationGroup.position.z = stZ;
+    let inTunnel = false;
+    let tunnelNearZ = -999;
+    const offsets = [95, 155];
+    for (let i = 0; i < this.tunnelGroups.length; i++) {
+      const tz = 24 - (((worldDist + offsets[i]) % WORLD_CYCLE) + WORLD_CYCLE) % WORLD_CYCLE;
+      this.tunnelGroups[i].position.z = tz;
+      if (tz > -22 && tz < 22) {
+        inTunnel = true;
+        tunnelNearZ = tz;
+      }
+    }
+
+    // Smoothly toggle echoing muffled audio inside tunnels
+    this.isInTunnel = inTunnel;
+    if (inTunnel !== this.inTunnelPrev) {
+      this.inTunnelPrev = inTunnel;
+      sounds.setInTunnel(inTunnel);
+    }
+
+    // Smooth camera tunnel transition blend & internal dynamic tunnel point light
+    this.tunnelCamBlend = THREE.MathUtils.damp(this.tunnelCamBlend, inTunnel ? 1 : 0, 5.2, dt);
+    this.tunnelLight.intensity = THREE.MathUtils.damp(this.tunnelLight.intensity, inTunnel ? 26 : 0, 7, dt);
+    if (inTunnel) {
+      this.tunnelLight.position.set(px * LANE_WIDTH * 0.4, 5.0, Math.sin(t * 8) * 1.2 - 3);
+      this.tunnelLight.color.setHex(Math.abs(tunnelNearZ) % 12 < 6 ? 0x38bdf8 : 0xfbbf24);
+    }
+
+    // Real-time Dynamic Day-to-Night Cycle (Morning -> Afternoon -> Sunset -> Cyberpunk Night)
+    let cycleDim = 1.0;
+    let nightGlow = 0.0;
+    if (this.autoDayNight && !showcaseTrainId && (theme.id === 'sunny_day' || theme.id === 'rainbow_mist' || theme.id === 'cherry_blossom' || theme.id === 'autumn_leaves')) {
+      const phase = ((t * 0.012) % 1 + 1) % 1; // ~83s full cinematic cycle
+      const sunAngle = phase * Math.PI * 2;
+      const elevation = Math.sin(sunAngle); // -1 night, 0 sunrise/sunset, +1 noon
+      this.sunDisc.position.set(Math.cos(sunAngle) * 58, 8 + Math.max(-18, elevation * 38), -195);
+      if (elevation > 0.35) {
+        _sunColor.copy(_dayColor);
+        cycleDim = 1.06;
+        nightGlow = 0;
+        this.skyOverlayMat.opacity = 0;
+      } else if (elevation > 0) {
+        const k = elevation / 0.35;
+        _sunColor.copy(_sunriseColor).lerp(_dayColor, k);
+        cycleDim = 0.7 + k * 0.36;
+        nightGlow = (1 - k) * 0.45;
+        this.skyOverlayMat.color.copy(_skyMorning);
+        this.skyOverlayMat.opacity = (1 - k) * 0.36;
+      } else if (elevation > -0.3) {
+        const k = (-elevation) / 0.3;
+        _sunColor.copy(_sunsetColor).lerp(_nightColor, k);
+        cycleDim = 0.65 - k * 0.34;
+        nightGlow = 0.45 + k * 0.5;
+        this.skyOverlayMat.color.copy(_skySunset).lerp(_skyNight, k);
+        this.skyOverlayMat.opacity = 0.38 + k * 0.44;
+      } else {
+        _sunColor.setHex(0x8ba8ff);
+        cycleDim = 0.32;
+        nightGlow = 1.0;
+        this.skyOverlayMat.color.copy(_skyNight);
+        this.skyOverlayMat.opacity = 0.84;
+      }
+      this.sunLight.color.copy(_sunColor);
+      _hemiDay.setHex(theme.hemiSkyHex);
+      this.hemiLight.color.copy(_hemiDay).lerp(_hemiNight, nightGlow * 0.75);
+      if (this.scene.fog instanceof THREE.FogExp2) {
+        _fogDay.setHex(theme.fogHex);
+        if (elevation < 0 && elevation > -0.3) {
+          this.scene.fog.color.copy(_fogSunset).lerp(_fogNight, (-elevation) / 0.3);
+        } else {
+          this.scene.fog.color.copy(_fogDay).lerp(_fogNight, nightGlow);
+        }
+      }
+    } else {
+      this.sunLight.color.setHex(theme.dirColorHex);
+      this.sunDisc.position.set(12, 20, -195);
+      this.skyOverlayMat.opacity = 0;
+      const isDarkWeather =
+        theme.id === 'neon_night' ||
+        theme.id === 'blood_moon' ||
+        theme.id === 'aurora_borealis' ||
+        theme.id === 'cosmic_starfall' ||
+        theme.id === 'thunderstorm' ||
+        theme.id === 'volcanic_ash';
+      nightGlow = isDarkWeather ? 0.95 : 0.15;
+    }
+
+    // Dynamically energize 2070 city neon signs, trims & windows at night or in dark weather
+    const neonFactor = Math.max(nightGlow, inTunnel ? 0.85 : 0);
+    this.mats.windowLit.emissiveIntensity = THREE.MathUtils.lerp(1.0, 3.3, neonFactor);
+    this.mats.neonSign.emissiveIntensity = THREE.MathUtils.lerp(0.6, 2.8, neonFactor);
+    this.mats.neonTrimCyan.emissiveIntensity = THREE.MathUtils.lerp(0.5, 3.0, neonFactor);
+    this.mats.neonTrimPink.emissiveIntensity = THREE.MathUtils.lerp(0.5, 3.0, neonFactor);
+
+    // Chaser flashlight beam blazes bright in tunnels & night!
+    const chaserBeam = this.chaserRig.group.userData.chaserBeam as THREE.Mesh | undefined;
+    if (chaserBeam) {
+      (chaserBeam.material as THREE.MeshBasicMaterial).opacity = THREE.MathUtils.lerp(0.08, 0.42, neonFactor);
+    }
+
+    const tunnelDim = inTunnel ? 0.24 : 1.0;
+
+    // Thunderstorm dynamic lightning flashes
+    if (theme.particleMode === 'thunder') {
+      this.lightningTimer -= dt;
+      if (this.lightningTimer <= 0) {
+        this.lightningFlash = 1.0;
+        this.lightningTimer = 3.2 + Math.random() * 5.2;
+        sounds.playThunder();
+      }
+    }
+    if (this.lightningFlash > 0) {
+      this.lightningFlash = Math.max(0, this.lightningFlash - dt * 3.8);
+    }
+    this.sunLight.intensity = theme.dirIntensity * cycleDim * tunnelDim + this.lightningFlash * 5.5;
+
+    // 5. Scroll buildings (hide when overlapping station or either tunnel)
     const totalBldgSpan = BUILDING_PAIRS * BUILDING_SPACING;
     for (let i = 0; i < BUILDING_PAIRS; i++) {
       const row = this.buildingRows[i];
@@ -908,9 +1211,20 @@ export class GameRenderer {
       if (z < -totalBldgSpan + 20) z += totalBldgSpan;
       row.left.position.z = z;
       row.right.position.z = z;
+      let hide = Math.abs(z - stZ) < 19;
+      if (!hide) {
+        for (let k = 0; k < this.tunnelGroups.length; k++) {
+          if (Math.abs(z - this.tunnelGroups[k].position.z) < 23) {
+            hide = true;
+            break;
+          }
+        }
+      }
+      row.left.visible = !hide;
+      row.right.visible = !hide;
     }
 
-    // 5. Scroll Instanced Rocks & Grass Blades
+    // 6. Scroll rocks & grass
     const propSpan = 140;
     for (let i = 0; i < ROCK_COUNT; i++) {
       const r = this.rockOffsets[i];
@@ -936,40 +1250,44 @@ export class GameRenderer {
     }
     this.grassMesh.instanceMatrix.needsUpdate = true;
 
-    // 6. Sync Dynamic Obstacles (Trains, Barriers, Coins, Power-ups)
-    const alive = new Set<GameObject>();
-    for (const o of objs) {
-      alive.add(o);
-      let group = this.objectMeshes.get(o);
-      if (!group) {
-        if (o.t === 'train') {
-          const variant =
-            o.trainType === 'vande_bharat'
-              ? 'vande_bharat'
-              : o.c
-              ? 'rajdhani_red'
-              : 'rajdhani_blue';
-          group = createTrainGroup(variant, Math.max(8, o.len * Z_SCALE), this.textures, this.mats);
-        } else if (o.t === 'low') {
-          group = createLowBarrierGroup(this.mats);
-        } else if (o.t === 'high') {
-          group = createHighBarrierGroup(this.mats);
-        } else if (o.t === 'signal') {
-          group = createSignalGroup(this.mats);
-        } else if (o.t === 'mystery') {
-          group = createMysteryBoxGroup(this.mats);
-        } else if (o.t === 'diamond') {
-          group = createDiamondGroup(this.mats);
-        } else if (o.t === 'spring') {
-          group = createSpringPadGroup(this.mats);
-        } else if (o.t === 'powerup') {
-          group = createPowerupGroup(o.icon || '⭐', o.color || '#ff9933', this.mats);
-        } else {
-          group = createCoinGroup(this.mats);
-        }
-        this.scene.add(group);
-        this.objectMeshes.set(o, group);
+    // 7. Showcase train animation if Trains drawer is open
+    if (this.showcaseGroup) {
+      this.showcaseGroup.position.y = Math.sin(t * 2.2) * 0.03;
+      this.showcaseGroup.rotation.y = Math.sin(t * 0.65) * 0.24;
+      const scWheels = this.showcaseGroup.userData.wheels as THREE.Mesh[] | undefined;
+      if (scWheels) {
+        const spin = worldDist * 2.6;
+        for (let wi = 0; wi < scWheels.length; wi++) scWheels[wi].rotation.x = spin;
       }
+      const scBeam = this.showcaseGroup.userData.headlightBeam as THREE.Mesh | undefined;
+      if (scBeam) {
+        (scBeam.material as THREE.MeshBasicMaterial).opacity = THREE.MathUtils.lerp(0.18, 0.42, neonFactor);
+      }
+      const steam = this.showcaseGroup.userData.steamPuffs as THREE.Group | null;
+      if (steam) {
+        steam.children.forEach((p, idx) => {
+          const ph = (t * 1.6 + idx * 0.25) % 1;
+          p.position.y = 4.0 + ph * 2.2;
+          p.position.z = -0.9 - ph * 2.0;
+          p.scale.setScalar(0.6 + ph * 1.1);
+        });
+      }
+    }
+
+    // 8. Sync Dynamic Obstacles using Zero-GC Object Pool & Cached Refs
+    this.aliveSet.clear();
+    const wheelSpinBase = worldDist * 3.4;
+    for (let oi = 0; oi < objs.length; oi++) {
+      const o = objs[oi];
+      if (showcaseTrainId && o.t === 'train') continue;
+      this.aliveSet.add(o);
+      let entry = this.objectMeshes.get(o);
+      if (!entry) {
+        entry = this.acquireObjectGroup(o);
+        this.objectMeshes.set(o, entry);
+      }
+      const group = entry.group;
+      const ud = group.userData;
 
       const wx = o.l * LANE_WIDTH;
       const wz = -o.z * Z_SCALE;
@@ -979,62 +1297,85 @@ export class GameRenderer {
       } else if (o.t === 'diamond') {
         group.position.set(wx, 1.45 + (o.y || 0) * 2.0 + Math.sin(t * 5.0 + o.z) * 0.22, wz);
         group.rotation.y = t * 2.8 + o.z;
-        const halo = group.getObjectByName('diamondHalo');
-        if (halo) halo.rotation.z = t * 3.6;
+        if (ud.diamondHalo) ud.diamondHalo.rotation.z = t * 3.6;
       } else if (o.t === 'spring') {
         group.position.set(wx, 0, wz);
-        const top = group.getObjectByName('springTop');
-        const ring = group.getObjectByName('springRing');
         const bounce = Math.sin(t * 7.5 + o.z) * 0.08;
-        if (top) top.position.y = 0.56 + bounce;
-        if (ring) {
-          ring.position.y = 0.64 + bounce;
+        if (ud.springTop) ud.springTop.position.y = 0.56 + bounce;
+        if (ud.springRing) {
+          ud.springRing.position.y = 0.64 + bounce;
           const sc = 0.92 + Math.sin(t * 7.5 + o.z) * 0.18;
-          ring.scale.set(sc, sc, 1);
+          ud.springRing.scale.set(sc, sc, 1);
         }
       } else if (o.t === 'mystery') {
         group.position.set(wx, 1.48 + Math.sin(t * 4.2 + o.z) * 0.2, wz);
         group.rotation.y = t * 2.0 + o.z;
-        const mRing = group.getObjectByName('mysteryRing');
-        if (mRing) mRing.rotation.z = t * 2.8;
+        if (ud.mysteryRing) ud.mysteryRing.rotation.z = t * 2.8;
       } else if (o.t === 'powerup') {
         group.position.set(wx, 1.55 + Math.sin(t * 3.8 + o.z) * 0.18, wz);
-        const r1 = group.getObjectByName('ring1');
-        const r2 = group.getObjectByName('ring2');
-        if (r1) r1.rotation.y = t * 2.4;
-        if (r2) r2.rotation.z = -t * 3.2;
+        if (ud.r1) ud.r1.rotation.y = t * 2.4;
+        if (ud.r2) ud.r2.rotation.z = -t * 3.2;
       } else if (o.t === 'train') {
         group.position.set(wx, 0, wz);
-        const beacon = group.getObjectByName('warningBeacon') as THREE.Mesh | undefined;
+        const wheels = ud.wheels as THREE.Mesh[] | undefined;
+        if (wheels && (o.speedBonus || 0) >= 0) {
+          const rot = wheelSpinBase * (1 + (o.speedBonus || 0) * 0.08);
+          for (let wi = 0; wi < wheels.length; wi++) wheels[wi].rotation.x = rot;
+        }
+        const beacon = ud.warningBeacon as THREE.Mesh | undefined;
         if (beacon) {
           const bMat = beacon.material as THREE.MeshBasicMaterial;
-          if ((o.speedBonus || 0) > 0) {
-            bMat.opacity = 0.22 + 0.25 * (0.5 + 0.5 * Math.sin(t * 14 + o.z));
-          } else {
-            bMat.opacity = 0.0;
-          }
+          const intensity = inTunnel ? 0.56 : neonFactor > 0.5 ? 0.4 : (o.speedBonus || 0) > 0 ? 0.3 : 0.14;
+          bMat.opacity = intensity + 0.16 * (0.5 + 0.5 * Math.sin(t * 14 + o.z));
+        }
+        const beam = ud.headlightBeam as THREE.Mesh | undefined;
+        if (beam) {
+          (beam.material as THREE.MeshBasicMaterial).opacity = THREE.MathUtils.lerp(0.1, 0.48, neonFactor);
+        }
+        const steam = ud.steamPuffs as THREE.Group | null;
+        if (steam) {
+          steam.children.forEach((p, idx) => {
+            const ph = (t * 2.2 + idx * 0.25 + o.z) % 1;
+            p.position.y = 4.0 + ph * 2.5;
+            p.position.z = -0.9 - ph * 2.2;
+            p.scale.setScalar(0.6 + ph * 1.15);
+          });
         }
       } else {
         group.position.set(wx, 0, wz);
       }
     }
 
-    // Cleanup removed obstacles & release non-shared GPU resources
-    for (const [obj, group] of this.objectMeshes.entries()) {
-      if (!alive.has(obj)) {
-        this.scene.remove(group);
-        this.disposeGroupUnique(group);
+    for (const [obj, entry] of this.objectMeshes.entries()) {
+      if (!this.aliveSet.has(obj)) {
+        this.releaseObjectGroup(entry);
         this.objectMeshes.delete(obj);
       }
     }
 
-    // 7. Update Articulated Player Rig
+    // 9. Update Articulated Player Rig & AKANSHA Supreme Physics Sway
     if (this.activeCharId !== character.id) {
       this.activeCharId = character.id;
-      this.playerRig.shirtMat.color.set(character.shirtColor || '#ff9933');
-      this.playerRig.pantMat.color.set(character.pantColor || '#f4ede2');
-      this.playerRig.capMat.color.set(character.capColor || '#138808');
+      this.playerRig.shirtMat.color.set(character.shirtColor);
+      this.playerRig.pantMat.color.set(character.pantColor);
+      this.playerRig.capMat.color.set(character.capColor);
+      this.playerRig.leftShoeMat.color.set(character.shoeColor);
+      this.playerRig.rightShoeMat.color.set(character.shoeColor);
+      this.playerRig.shirtMat.metalness = character.isSupreme ? 0.45 : 0.1;
+      this.playerRig.shirtMat.roughness = character.isSupreme ? 0.25 : 0.62;
+      const rebuilt = populateCharacterAccessory(
+        this.playerRig.accessoryGroup,
+        character,
+        this.mats,
+        this.playerRig.capMat
+      );
+      this.playerRig.hairStrands = rebuilt.hairStrands;
+      this.playerRig.capeSegments = rebuilt.capeSegments;
+      this.playerRig.auraGroup = rebuilt.auraGroup;
+      this.playerRig.auraDiamonds = rebuilt.auraDiamonds;
+      this.playerRig.haloCrown = rebuilt.haloCrown;
     }
+
     const playerX = px * LANE_WIDTH;
     const playerY = jy * 2.55;
     this.playerRig.group.position.set(playerX, playerY, 0);
@@ -1043,59 +1384,112 @@ export class GameRenderer {
     this.playerRig.shieldBubble.visible = hasShieldBubble;
     if (hasJetpack) {
       const flick = 0.85 + Math.sin(t * 36) * 0.25;
-      this.playerRig.jetpackFlames.forEach((f, idx) => {
-        f.scale.set(1, flick + (idx % 2) * 0.12, 1);
-      });
+      this.playerRig.jetpackFlames.forEach((f, idx) => f.scale.set(1, flick + (idx % 2) * 0.12, 1));
     }
     if (hasShieldBubble) {
-      const pulse = 1 + Math.sin(t * 5.5) * 0.05;
-      this.playerRig.shieldBubble.scale.setScalar(pulse);
+      this.playerRig.shieldBubble.scale.setScalar(1 + Math.sin(t * 5.5) * 0.05);
       this.playerRig.shieldBubble.rotation.y = t * 1.4;
     }
     this.playerRig.shadow.position.y = -playerY + 0.04;
-    const shadowScale = Math.max(0.4, 1 - jy * 0.35);
-    this.playerRig.shadow.scale.set(shadowScale, shadowScale, 1);
+    this.playerRig.shadow.scale.setScalar(Math.max(0.4, 1 - jy * 0.35));
 
-    // Super boots glow feedback
-    const bootColor = hasBoots ? 0x22c55e : 0x261a12;
-    const bootEmissive = hasBoots ? 0x16a34a : 0x000000;
-    this.playerRig.leftShoeMat.color.setHex(bootColor);
-    this.playerRig.leftShoeMat.emissive.setHex(bootEmissive);
-    this.playerRig.leftShoeMat.emissiveIntensity = hasBoots ? 1.8 : 0;
-    this.playerRig.rightShoeMat.color.setHex(bootColor);
-    this.playerRig.rightShoeMat.emissive.setHex(bootEmissive);
-    this.playerRig.rightShoeMat.emissiveIntensity = hasBoots ? 1.8 : 0;
+    const bootCol = hasBoots ? 0x22c55e : new THREE.Color(character.shoeColor).getHex();
+    this.playerRig.leftShoeMat.color.setHex(bootCol);
+    this.playerRig.leftShoeMat.emissive.setHex(hasBoots ? 0x16a34a : character.isSupreme ? 0xd4af37 : 0x000000);
+    this.playerRig.leftShoeMat.emissiveIntensity = hasBoots ? 1.8 : character.isSupreme ? 0.8 : 0;
+    this.playerRig.rightShoeMat.color.setHex(bootCol);
+    this.playerRig.rightShoeMat.emissive.setHex(hasBoots ? 0x16a34a : character.isSupreme ? 0xd4af37 : 0x000000);
+    this.playerRig.rightShoeMat.emissiveIntensity = hasBoots ? 1.8 : character.isSupreme ? 0.8 : 0;
 
-    // Smooth articulated running / jumping / sliding / jetpack animation + lean banking
     const swing = hasJetpack ? 0.22 : jy > 0.05 ? 0.55 : Math.sin(run * 6.5) * 0.68;
+    const stumbleWobble = stumble > 0 ? Math.sin(t * 36) * 0.22 : 0;
     if (sl > 0) {
-      this.playerRig.bodyPivot.rotation.x = THREE.MathUtils.damp(this.playerRig.bodyPivot.rotation.x, 1.15, 16, dt);
+      this.playerRig.bodyPivot.rotation.x = THREE.MathUtils.damp(this.playerRig.bodyPivot.rotation.x, 1.18, 16, dt);
       this.playerRig.bodyPivot.position.y = THREE.MathUtils.damp(this.playerRig.bodyPivot.position.y, -0.58, 16, dt);
-      this.playerRig.leftLegPivot.rotation.x = -0.3;
+      this.playerRig.leftLegPivot.rotation.x = -0.35;
       this.playerRig.rightLegPivot.rotation.x = -0.15;
     } else {
-      const pitchTarget = hasJetpack ? -0.35 : -0.08;
-      this.playerRig.bodyPivot.rotation.x = THREE.MathUtils.damp(this.playerRig.bodyPivot.rotation.x, pitchTarget, 12, dt);
+      this.playerRig.bodyPivot.rotation.x = THREE.MathUtils.damp(
+        this.playerRig.bodyPivot.rotation.x,
+        hasJetpack ? -0.35 : stumble > 0 ? -0.26 : -0.1 - speedRatio * 0.08,
+        12,
+        dt
+      );
       this.playerRig.bodyPivot.position.y = THREE.MathUtils.damp(
         this.playerRig.bodyPivot.position.y,
-        hasJetpack ? Math.sin(t * 7) * 0.08 : jy > 0.05 ? 0.1 : Math.abs(Math.cos(run * 6.5)) * 0.08,
+        hasJetpack ? Math.sin(t * 7) * 0.08 : jy > 0.05 ? 0.1 : Math.abs(Math.cos(run * 6.5)) * 0.09,
         14,
         dt
       );
       this.playerRig.leftLegPivot.rotation.x = swing;
       this.playerRig.rightLegPivot.rotation.x = -swing;
     }
-    this.playerRig.bodyPivot.rotation.z = THREE.MathUtils.damp(this.playerRig.bodyPivot.rotation.z, -tilt * 0.26, 12, dt);
-    this.playerRig.leftArmPivot.rotation.x = -swing * 0.9;
-    this.playerRig.rightArmPivot.rotation.x = swing * 0.9;
+    this.playerRig.bodyPivot.rotation.y = THREE.MathUtils.damp(
+      this.playerRig.bodyPivot.rotation.y,
+      sl > 0 ? 0 : Math.sin(run * 6.5) * 0.14 + stumbleWobble * 1.4,
+      12,
+      dt
+    );
+    this.playerRig.bodyPivot.rotation.z = THREE.MathUtils.damp(
+      this.playerRig.bodyPivot.rotation.z,
+      -tilt * 0.28 + stumbleWobble,
+      12,
+      dt
+    );
+    this.playerRig.leftArmPivot.rotation.x = -swing * 0.95;
+    this.playerRig.rightArmPivot.rotation.x = swing * 0.95;
+
     if (this.playerRig.scarfTail) {
-      this.playerRig.scarfTail.rotation.x = -0.35 - speedRatio * 0.22 + Math.sin(t * 14) * 0.18;
+      this.playerRig.scarfTail.rotation.x = -0.35 - speedRatio * 0.25 + Math.sin(t * 14) * 0.18;
       this.playerRig.scarfTail.rotation.y = Math.cos(t * 9) * 0.24 - tilt * 0.3;
     }
 
-    // Animated TT Inspector Chaser running right behind the player
+    // Dynamic hair / cloth sway physics for AKANSHA
+    if (this.playerRig.hairStrands && this.playerRig.hairStrands.length > 0) {
+      const airLift = THREE.MathUtils.clamp(-vy * 0.08, -0.35, 0.45);
+      this.playerRig.hairStrands.forEach((strand, idx) => {
+        strand.rotation.x = THREE.MathUtils.damp(
+          strand.rotation.x,
+          0.18 + speedRatio * 0.42 + airLift + Math.sin(t * 11 + idx * 0.7) * 0.14,
+          12,
+          dt
+        );
+        strand.rotation.z = THREE.MathUtils.damp(
+          strand.rotation.z,
+          tilt * 0.38 + Math.cos(t * 7.5 + idx) * 0.09,
+          10,
+          dt
+        );
+      });
+    }
+    if (this.playerRig.capeSegments && this.playerRig.capeSegments.length > 0) {
+      this.playerRig.capeSegments.forEach((seg, idx) => {
+        const wave = Math.sin(t * 10 - idx * 0.85) * (0.12 + idx * 0.05);
+        seg.rotation.x = THREE.MathUtils.damp(
+          seg.rotation.x,
+          0.22 + speedRatio * 0.35 + (idx * 0.14) - vy * 0.04 + wave,
+          11,
+          dt
+        );
+        seg.rotation.z = THREE.MathUtils.damp(seg.rotation.z, tilt * (0.28 + idx * 0.08), 10, dt);
+      });
+    }
+    if (this.playerRig.auraGroup) {
+      this.playerRig.auraGroup.rotation.y = t * 1.9;
+      this.playerRig.auraDiamonds?.forEach((d, idx) => {
+        d.position.y = Math.sin(t * 3.2 + idx * 0.9) * 0.55;
+        d.rotation.x = t * 2.5 + idx;
+        d.rotation.y = t * 3.1 + idx;
+      });
+    }
+    if (this.playerRig.haloCrown) {
+      this.playerRig.haloCrown.position.y = 2.26 + Math.sin(t * 3.6) * 0.04;
+      this.playerRig.haloCrown.rotation.y = t * 1.1;
+    }
+
+    // Inspector chaser behind player
     const cZ = Math.min(8.2, chaserDist * 1.45);
-    this.chaserRig.group.visible = cZ < 7.8;
+    this.chaserRig.group.visible = cZ < 7.8 && !showcaseTrainId;
     this.chaserRig.group.position.set(chaserX * LANE_WIDTH, 0, cZ);
     const cSwing = Math.sin(run * 7.2 + 1.1) * 0.72;
     this.chaserRig.leftLegPivot.rotation.x = cSwing;
@@ -1103,30 +1497,33 @@ export class GameRenderer {
     this.chaserRig.leftArmPivot.rotation.x = -cSwing * 0.85;
     this.chaserRig.rightArmPivot.rotation.x = 0.6;
     this.chaserRig.bodyPivot.position.y = Math.abs(Math.cos(run * 7.2)) * 0.08;
-    const torch = this.chaserRig.rightArmPivot.getObjectByName('chaserTorch') as THREE.Mesh | undefined;
-    if (torch) {
-      const tm = torch.material as THREE.MeshBasicMaterial;
-      tm.color.setHex(Math.sin(t * 14) > 0 ? 0xfef08a : 0x38bdf8);
+
+    // 10. Update Weather Particle Animations
+    if (this.auroraGroup.visible) {
+      this.auroraGroup.children.forEach((r) => {
+        r.position.y = (r.userData.baseY as number) + Math.sin(t * 0.8 + (r.userData.phase as number)) * 3.5;
+        r.rotation.y = Math.sin(t * 0.35 + (r.userData.phase as number)) * 0.14;
+      });
     }
 
-    // Update 3D Weather Layers
     if (this.rainLines.visible) {
       const posAttr = this.rainLines.geometry.getAttribute('position') as THREE.BufferAttribute;
       const arr = posAttr.array as Float32Array;
       for (let i = 0; i < this.rainSeeds.length; i++) {
         const s = this.rainSeeds[i];
         s.y -= s.spd * dt;
-        s.x -= 3.2 * dt;
+        s.x -= 3.6 * dt;
         if (s.y < -0.5) {
-          s.y = 19;
-          s.x = (Math.random() - 0.5) * 34;
+          s.y = 20;
+          s.x = (Math.random() - 0.5) * 36;
         }
         const j = i * 6;
         arr[j] = s.x; arr[j + 1] = s.y; arr[j + 2] = s.z;
-        arr[j + 3] = s.x + 0.22; arr[j + 4] = s.y + s.len; arr[j + 5] = s.z;
+        arr[j + 3] = s.x + 0.24; arr[j + 4] = s.y + s.len; arr[j + 5] = s.z;
       }
       posAttr.needsUpdate = true;
     }
+
     if (this.splashMesh.visible) {
       for (let i = 0; i < this.splashSeeds.length; i++) {
         const s = this.splashSeeds[i];
@@ -1140,85 +1537,85 @@ export class GameRenderer {
       }
       this.splashMesh.instanceMatrix.needsUpdate = true;
     }
-    if (this.confettiMesh.visible) {
-      for (let i = 0; i < this.confettiSeeds.length; i++) {
-        const s = this.confettiSeeds[i];
-        const y = ((s.y - t * s.spd) % 13 + 13) % 13;
-        _vec3.set(s.x + Math.sin(t * 2.2 + s.phase) * 0.8, y, s.z);
-        _euler.set(t * 3 + s.phase, t * 2.1 + s.phase, s.phase);
+
+    if (this.leafMesh.visible) {
+      for (let i = 0; i < this.leafSeeds.length; i++) {
+        const s = this.leafSeeds[i];
+        const y = ((s.y - t * s.spd) % 14 + 14) % 14;
+        _vec3.set(s.x + Math.sin(t * 2.0 + s.phase) * s.drift, y, s.z);
+        _euler.set(t * 2.4 + s.phase, t * 1.9 + s.phase, Math.sin(t + s.phase));
         _quat.setFromEuler(_euler);
         _scale.set(1, 1, 1);
         _mat4.compose(_vec3, _quat, _scale);
-        this.confettiMesh.setMatrixAt(i, _mat4);
+        this.leafMesh.setMatrixAt(i, _mat4);
       }
-      this.confettiMesh.instanceMatrix.needsUpdate = true;
+      this.leafMesh.instanceMatrix.needsUpdate = true;
     }
-    if (this.snowPoints.visible) {
-      const posAttr = this.snowPoints.geometry.getAttribute('position') as THREE.BufferAttribute;
+
+    if (this.driftPoints.visible) {
+      const mode = theme.particleMode;
+      const posAttr = this.driftPoints.geometry.getAttribute('position') as THREE.BufferAttribute;
       const arr = posAttr.array as Float32Array;
-      for (let i = 0; i < this.snowSeeds.length; i++) {
-        const s = this.snowSeeds[i];
-        s.y -= s.spd * dt;
-        if (s.y < -0.5) s.y = 18;
-        arr[i * 3] = s.x + Math.sin(t * 1.4 + s.phase) * 1.1;
-        arr[i * 3 + 1] = s.y;
-        arr[i * 3 + 2] = s.z;
-      }
-      posAttr.needsUpdate = true;
-    }
-    if (this.neonPoints.visible) {
-      const posAttr = this.neonPoints.geometry.getAttribute('position') as THREE.BufferAttribute;
-      const arr = posAttr.array as Float32Array;
-      for (let i = 0; i < this.neonSeeds.length; i++) {
-        const s = this.neonSeeds[i];
-        s.y += s.spd * dt;
-        if (s.y > 16) s.y = 0;
-        arr[i * 3] = s.x + Math.cos(t * 1.8 + s.phase) * 0.9;
+      const rising = mode === 'embers' || mode === 'neon' || mode === 'cosmic' || mode === 'aurora';
+      const windy = mode === 'sand' || mode === 'snow';
+      for (let i = 0; i < this.driftSeeds.length; i++) {
+        const s = this.driftSeeds[i];
+        if (rising) {
+          s.y += s.spd * dt;
+          if (s.y > 19) s.y = 0;
+        } else {
+          s.y -= (mode === 'sand' ? s.spd * 0.45 : s.spd) * dt;
+          if (s.y < -0.5) s.y = 19;
+        }
+        if (windy) {
+          s.x += (mode === 'sand' ? -9.5 : -2.8) * dt;
+          if (s.x < -19) s.x = 19;
+        }
+        arr[i * 3] = s.x + Math.sin(t * 1.4 + s.phase) * (mode === 'sand' ? 0.6 : 1.1);
         arr[i * 3 + 1] = s.y;
         arr[i * 3 + 2] = s.z;
       }
       posAttr.needsUpdate = true;
     }
 
-    // 8. Subway-Style Smooth Chase Camera with Dynamic Speed/Jetpack FOV, Banking Roll & Impact Shake
-    const targetFov = 54 + speedRatio * 9 + (hasJetpack ? 7 : 0);
+    // 11. Dynamic Cinematic Camera (smooth over-the-shoulder low-angle inside tunnels!)
+    const tb = this.tunnelCamBlend;
+    const targetFov = showcaseTrainId ? 48 : 54 + speedRatio * 9 + (hasJetpack ? 7 : 0) + tb * 5;
     if (Math.abs(this.camera.fov - targetFov) > 0.05) {
       this.camera.fov = THREE.MathUtils.damp(this.camera.fov, targetFov, 4, dt);
       this.camera.updateProjectionMatrix();
     }
-    const camTargetX = playerX * 0.58;
-    const camTargetY = 5.1 + jy * 1.15;
-    const shakeX = shake > 0 ? (Math.random() - 0.5) * 1.2 * shake : 0;
-    const shakeY = shake > 0 ? (Math.random() - 0.5) * 0.9 * shake : 0;
+    const camTargetX = showcaseTrainId ? 4.4 : playerX * (0.58 + tb * 0.2) + tb * 0.85;
+    const camTargetY = showcaseTrainId ? 4.2 : THREE.MathUtils.lerp(5.1, 3.35, tb) + jy * 1.1;
+    const camTargetZ = showcaseTrainId ? 6.2 : THREE.MathUtils.lerp(9.2, 6.2, tb);
+    const shakeX = shake > 0 ? (Math.random() - 0.5) * 1.3 * shake : 0;
+    const shakeY = shake > 0 ? (Math.random() - 0.5) * 0.95 * shake : 0;
     this.camera.position.x = THREE.MathUtils.damp(this.camera.position.x, camTargetX, 7, dt) + shakeX;
     this.camera.position.y = THREE.MathUtils.damp(this.camera.position.y, camTargetY, 7, dt) + shakeY;
-    this.camera.lookAt(playerX * 0.34, 1.85 + jy * 0.55, -18);
-    this.camera.rotation.z = THREE.MathUtils.damp(this.camera.rotation.z, -tilt * 0.055, 8, dt);
+    this.camera.position.z = THREE.MathUtils.damp(this.camera.position.z, camTargetZ, 7, dt);
+    this.camera.lookAt(
+      showcaseTrainId ? 0 : playerX * (0.34 + tb * 0.25),
+      showcaseTrainId ? 1.85 : THREE.MathUtils.lerp(1.85, 1.55, tb) + jy * 0.55,
+      showcaseTrainId ? -9 : THREE.MathUtils.lerp(-18, -22, tb)
+    );
+    this.camera.rotation.z = THREE.MathUtils.damp(this.camera.rotation.z, showcaseTrainId ? 0 : -tilt * 0.06, 8, dt);
 
-    // 9. Update 3D particles & render frame (auto-fallback if WebGL ever throws)
     try {
       this.updateParticles(dt);
-      if (this.composer) {
+      if (this.composer && this.qualityMode === 'ultra') {
         this.composer.render();
       } else {
         this.renderer.render(this.scene, this.camera);
       }
     } catch {
       this.activateFallback();
-      const fb = this.fallback as Fallback2DRenderer | null;
-      fb?.renderFrame(params);
     }
   }
 
-  /** Software WebGL fence-sync pacing helper (Three.js skill §2.3) */
   afterDraw(cb: () => void): number {
-    if (this.fallback) {
-      return this.fallback.afterDraw(cb);
-    }
+    if (this.fallback) return this.fallback.afterDraw(cb);
     const gl = this.renderer.getContext() as WebGL2RenderingContext;
-    if (typeof gl.fenceSync !== 'function') {
-      return window.setTimeout(cb, 80);
-    }
+    if (typeof gl.fenceSync !== 'function') return window.setTimeout(cb, 80);
     const sync = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
     gl.flush();
     let timer = 0;
@@ -1237,21 +1634,11 @@ export class GameRenderer {
 
   private disposeGroupUnique(group: THREE.Group) {
     const shared = new Set<THREE.Material>([
-      this.mats.shadowPlane,
-      this.mats.darkSteel,
-      this.mats.brushedSteel,
-      this.mats.concrete,
-      this.mats.windshield,
-      this.mats.headlight,
-      this.mats.tailLight,
-      this.mats.lanternEmissive,
-      this.mats.lowHazard,
-      this.mats.highHazard,
-      this.mats.amberBeacon,
-      this.mats.goldRim,
-      this.mats.goldFace,
-      this.mats.windowLit,
-      this.mats.windowDark
+      this.mats.shadowPlane, this.mats.darkSteel, this.mats.brushedSteel, this.mats.concrete,
+      this.mats.windshield, this.mats.headlight, this.mats.tailLight, this.mats.lanternEmissive,
+      this.mats.lowHazard, this.mats.highHazard, this.mats.amberBeacon, this.mats.goldRim,
+      this.mats.goldFace, this.mats.windowLit, this.mats.windowDark, this.mats.yellowSafety,
+      this.mats.woodBench, this.mats.neonSign, this.mats.neonTrimCyan, this.mats.neonTrimPink
     ]);
     group.traverse((child) => {
       if ((child as THREE.Mesh).isMesh) {
@@ -1275,36 +1662,34 @@ export class GameRenderer {
       this.fallback = null;
       return;
     }
-    for (const group of this.objectMeshes.values()) {
-      this.scene.remove(group);
-      this.disposeGroupUnique(group);
+    sounds.stopWeatherAmbience();
+    sounds.setInTunnel(false);
+    if (this.showcaseGroup) {
+      this.scene.remove(this.showcaseGroup);
+      this.disposeGroupUnique(this.showcaseGroup);
+    }
+    for (const entry of this.objectMeshes.values()) {
+      this.scene.remove(entry.group);
+      this.disposeGroupUnique(entry.group);
     }
     this.objectMeshes.clear();
+    for (const bucket of this.meshPools.values()) {
+      for (const grp of bucket) {
+        this.scene.remove(grp);
+        this.disposeGroupUnique(grp);
+      }
+    }
+    this.meshPools.clear();
     this.dustGeo.dispose();
     this.sparkGeo.dispose();
+    this.railSparkGeo.dispose();
     this.debrisGeo.dispose();
+    this.sharedDustMat.dispose();
+    this.sharedSparkMat.dispose();
+    this.sharedRailSparkMat.dispose();
+    this.sharedDebrisMat.dispose();
     for (const tex of this.skyCache.values()) tex.dispose();
     this.skyCache.clear();
-    if (this.rainLines) {
-      this.rainLines.geometry.dispose();
-      (this.rainLines.material as THREE.Material).dispose();
-    }
-    if (this.splashMesh) {
-      this.splashMesh.geometry.dispose();
-      (this.splashMesh.material as THREE.Material).dispose();
-    }
-    if (this.confettiMesh) {
-      this.confettiMesh.geometry.dispose();
-      (this.confettiMesh.material as THREE.Material).dispose();
-    }
-    if (this.snowPoints) {
-      this.snowPoints.geometry.dispose();
-      (this.snowPoints.material as THREE.Material).dispose();
-    }
-    if (this.neonPoints) {
-      this.neonPoints.geometry.dispose();
-      (this.neonPoints.material as THREE.Material).dispose();
-    }
     this.mats.dispose();
     this.textures.dispose();
     if (this.composer) this.composer.dispose();

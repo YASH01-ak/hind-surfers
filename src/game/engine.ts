@@ -1,6 +1,6 @@
 import { sounds } from './audio';
 import { ParticleSystem } from './particles';
-import { CHARACTERS, DEFAULT_AWARDS, DIFFICULTIES, THEMES, UPGRADES } from './constants';
+import { CHARACTERS, DEFAULT_AWARDS, DIFFICULTIES, TRAINS, UPGRADES, WEATHERS } from './constants';
 import {
   Award,
   Character,
@@ -9,16 +9,17 @@ import {
   Mission,
   PowerupState,
   RunStats,
-  ThemeConfig,
-  ThemeId,
-  Upgrade
+  TrainId,
+  Upgrade,
+  WeatherConfig,
+  WeatherId
 } from './types';
 import { GameRenderer } from './renderer';
 
 const DEFAULT_MISSIONS: Mission[] = [
-  { id: 'coins_50', label: 'Collect 50 Rupees', target: 50, progress: 0, reward: 75, completed: false, icon: '₹' },
-  { id: 'nearmiss_3', label: '3 Close Calls', target: 3, progress: 0, reward: 100, completed: false, icon: '⚡' },
-  { id: 'dist_500', label: 'Sprint 500 Meters', target: 500, progress: 0, reward: 120, completed: false, icon: '🏁' }
+  { id: 'coins_50', label: 'Collect 50 Coins', target: 50, progress: 0, reward: 250, completed: false, icon: '🪙' },
+  { id: 'nearmiss_3', label: '3 Close Calls', target: 3, progress: 0, reward: 300, completed: false, icon: '⚡' },
+  { id: 'dist_500', label: 'Sprint 500 Meters', target: 500, progress: 0, reward: 500, completed: false, icon: '🏁' }
 ];
 
 export class GameEngine {
@@ -36,9 +37,10 @@ export class GameEngine {
   public coins = 0;
   public bonusScore = 0;
   public score = 0;
-  public speed = 18;
+  public speed = 19;
   public lane = 0;
   public px = 0;
+  public pxVel = 0; // Spring-inertia lane velocity
   public jy = 0;
   public vy = 0;
   public sl = 0;
@@ -48,6 +50,7 @@ export class GameEngine {
   public jetpackCoinTimer = 0;
   public powerupUiTimer = 0;
   public hudUiTimer = 0;
+  public footstepTimer = 0;
   public shake = 0;
   public hitStop = 0;
   public flashAlpha = 0;
@@ -59,8 +62,15 @@ export class GameEngine {
   public chaserX = 0;
   public t = 0;
   public run = 0;
+  public level = 1;
+  public stumble = 0;
+  public inTunnel = false;
+  public firstTrainSpawned = false;
+  public trainSpawnMode: 'favorite' | 'mix' = 'favorite';
 
-  public themeId: ThemeId = 'delhi';
+  public weatherId: WeatherId = 'sunny_day';
+  public selectedTrainId: TrainId = 'bullet_train';
+  public showcaseTrainId: TrainId | null = null;
   public difficulty: Difficulty = DIFFICULTIES.normal;
   public character: Character = CHARACTERS[0];
   public upgrades: Upgrade[] = JSON.parse(JSON.stringify(UPGRADES));
@@ -85,14 +95,15 @@ export class GameEngine {
     comboTimer: 0,
     passedBest: false,
     flashAlpha: 0,
-    flashColor: '#ffffff'
+    flashColor: '#ffffff',
+    level: 1
   };
 
   public highScore = 0;
   public totalRupees = 0;
 
-  public get theme(): ThemeConfig {
-    return THEMES[this.themeId];
+  public get theme(): WeatherConfig {
+    return WEATHERS[this.weatherId];
   }
 
   constructor(
@@ -117,20 +128,18 @@ export class GameEngine {
   }
 
   seedPreviewScene() {
+    // Keep the exact selected train grounded directly on the unobstructed LEFT track (drawer sits on right).
+    const cfg = TRAINS.find((t) => t.id === this.selectedTrainId) || TRAINS[0];
     this.objs = [
-      { t: 'train', l: -1, z: 26, len: 12, c: 0, trainType: 'vande_bharat', speedBonus: 0 },
-      { t: 'train', l: 1, z: 42, len: 13, c: 1, trainType: 'rajdhani', speedBonus: 0 },
-      { t: 'low', l: 0, z: 34, len: 0.8 },
-      { t: 'signal', l: -1, z: 14, len: 0.7 },
+      { t: 'train', l: -1, z: 12, len: 12 * cfg.lengthFactor, trainId: cfg.id, speedBonus: 0 },
+      { t: 'low', l: 0, z: 32, len: 0.8 },
       { t: 'coin', l: 0, z: 12, len: 0 },
       { t: 'coin', l: 0, z: 15, len: 0 },
       { t: 'coin', l: 0, z: 18, len: 0 },
       { t: 'coin', l: 0, z: 21, len: 0 },
-      { t: 'coin', l: 0, z: 24, len: 0 },
-      { t: 'diamond', l: 0, z: 29, len: 0.8, y: 0.45 },
-      { t: 'spring', l: 1, z: 16, len: 0.9 },
-      { t: 'mystery', l: -1, z: 19, len: 0.9 },
-      { t: 'powerup', pType: 'jetpack', icon: '🚀', color: '#38bdf8', l: 1, z: 22, len: 0.8 }
+      { t: 'diamond', l: 0, z: 27, len: 0.8, y: 0.45 },
+      { t: 'spring', l: 1, z: 18, len: 0.9 },
+      { t: 'powerup', pType: 'jetpack', icon: '🚀', color: '#38bdf8', l: 1, z: 26, len: 0.8 }
     ];
   }
 
@@ -138,9 +147,17 @@ export class GameEngine {
     try {
       this.highScore = +(localStorage.getItem('hs_highscore') || 0);
       this.totalRupees = +(localStorage.getItem('hs_rupees') || 0);
-      const savedTheme = localStorage.getItem('hs_theme') as ThemeId | null;
-      if (savedTheme && THEMES[savedTheme]) {
-        this.themeId = savedTheme;
+      const savedWeather = localStorage.getItem('hs_weather') as WeatherId | null;
+      if (savedWeather && WEATHERS[savedWeather]) {
+        this.weatherId = savedWeather;
+      }
+      const savedTrain = localStorage.getItem('hs_train') as TrainId | null;
+      if (savedTrain && TRAINS.some((t) => t.id === savedTrain)) {
+        this.selectedTrainId = savedTrain;
+      }
+      const savedMode = localStorage.getItem('hs_train_mode');
+      if (savedMode === 'favorite' || savedMode === 'mix') {
+        this.trainSpawnMode = savedMode;
       }
       const savedUnlocks = localStorage.getItem('hs_unlocked_chars');
       if (savedUnlocks) {
@@ -192,7 +209,7 @@ export class GameEngine {
         }
       }
     } catch {
-      // LocalStorage access fallback
+      // ignore storage failure
     }
   }
 
@@ -201,7 +218,9 @@ export class GameEngine {
       localStorage.setItem('hs_highscore', this.highScore.toString());
       localStorage.setItem('hs_rupees', this.totalRupees.toString());
       localStorage.setItem('hs_award_points', this.awardPoints.toString());
-      localStorage.setItem('hs_theme', this.themeId);
+      localStorage.setItem('hs_weather', this.weatherId);
+      localStorage.setItem('hs_train', this.selectedTrainId);
+      localStorage.setItem('hs_train_mode', this.trainSpawnMode);
       localStorage.setItem('hs_character', this.character.id);
       localStorage.setItem('hs_difficulty', this.difficulty.id);
       localStorage.setItem('hs_upgrades', JSON.stringify(this.upgrades));
@@ -212,14 +231,15 @@ export class GameEngine {
       localStorage.setItem('hs_missions', JSON.stringify(this.missions));
       localStorage.setItem('hs_awards', JSON.stringify(this.awards));
     } catch {
-      // LocalStorage access fallback
+      // ignore
     }
   }
 
   private getUpgradeDuration(upgradeId: string, base: number): number {
     const upg = this.upgrades.find((u) => u.id === upgradeId);
     const lvl = upg ? upg.level : 1;
-    return base + (lvl - 1) * 1.5;
+    const charBonus = (this.character.stats.magnet - 3) * 0.5;
+    return base + (lvl - 1) * 1.5 + (upgradeId === 'magnet_upgrade' ? charBonus : 0);
   }
 
   private advanceMission(id: string, amount: number) {
@@ -232,12 +252,7 @@ export class GameEngine {
           m.completed = true;
           this.totalRupees += m.reward;
           sounds.playMilestone();
-          this.particles.addFloatingText(
-            `MISSION DONE! +₹${m.reward}`,
-            this.r.W / 2,
-            this.r.base - 175,
-            '#fde047'
-          );
+          this.particles.addFloatingText(`MISSION DONE! +${m.reward}`, this.r.W / 2, this.r.base - 175, '#fde047');
           this.saveData();
         }
       }
@@ -254,13 +269,7 @@ export class GameEngine {
     this.awardPoints += a.points;
     this.totalRupees += a.rupees;
     sounds.playMilestone();
-    this.particles.addFloatingText(
-      `🏆 ${a.name}! +${a.points} AP`,
-      this.r.W / 2,
-      this.r.base - 205,
-      '#fde047'
-    );
-    this.onBanner?.(`🏆 AWARD: ${a.name} (+${a.points} AP · +₹${a.rupees})`, '#fde047');
+    this.onBanner?.(`AWARD: ${a.name} (+${a.points} AP)`, '#fde047');
     this.saveData();
     this.onAwardsChange?.(
       this.awards.map((item) => ({ ...item })),
@@ -271,14 +280,42 @@ export class GameEngine {
   resetMissions() {
     this.missions = JSON.parse(JSON.stringify(DEFAULT_MISSIONS));
     this.saveData();
-    if (this.onMissionsChange) this.onMissionsChange(this.missions.map((m) => ({ ...m })));
+    this.onMissionsChange?.(this.missions.map((m) => ({ ...m })));
   }
 
-  setTheme(themeId: ThemeId) {
-    if (THEMES[themeId]) {
-      this.themeId = themeId;
+  setWeather(weatherId: WeatherId) {
+    if (WEATHERS[weatherId]) {
+      this.weatherId = weatherId;
       this.saveData();
     }
+  }
+
+  setSelectedTrain(trainId: TrainId) {
+    const cfg = TRAINS.find((t) => t.id === trainId);
+    if (!cfg) return;
+    this.selectedTrainId = trainId;
+    if (this.state === 'ready') {
+      // Immediately replace the train right on the LEFT steel track with the exact selected model!
+      this.objs = this.objs.filter((o) => o.t !== 'train');
+      this.objs.unshift({
+        t: 'train',
+        l: -1,
+        z: 12,
+        len: 12 * cfg.lengthFactor,
+        trainId: cfg.id,
+        speedBonus: 0
+      });
+    }
+    this.saveData();
+  }
+
+  setTrainSpawnMode(mode: 'favorite' | 'mix') {
+    this.trainSpawnMode = mode;
+    this.saveData();
+  }
+
+  setShowcaseTrain(trainId: TrainId | null) {
+    this.showcaseTrainId = trainId;
   }
 
   setDifficulty(diffKey: string) {
@@ -301,9 +338,10 @@ export class GameEngine {
     this.coins = 0;
     this.bonusScore = 0;
     this.score = 0;
-    this.speed = this.difficulty.speedBase;
+    this.speed = this.difficulty.speedBase + (this.character.stats.speed - 4) * 0.45;
     this.lane = 0;
     this.px = 0;
+    this.pxVel = 0;
     this.jy = 0;
     this.vy = 0;
     this.sl = 0;
@@ -311,25 +349,23 @@ export class GameEngine {
     this.jetpackCoinTimer = 0;
     this.powerupUiTimer = 0;
     this.hudUiTimer = 0;
+    this.footstepTimer = 0;
     this.hitStop = 0;
     this.flashAlpha = 0;
     this.jumpBuffer = 0;
     this.slideBuffer = 0;
     this.nextMilestone = 250;
-    this.chaserDist = 1.6;
+    this.level = 1;
+    this.stumble = 0;
+    this.inTunnel = false;
+    this.firstTrainSpawned = false;
+    this.chaserDist = 1.8;
     this.chaserX = 0;
     this.objs = [];
     this.spawnTimer = 6;
     this.seedPreviewScene();
     this.shake = 0;
-    this.activePowerups = {
-      magnet: 0,
-      multiplier: 0,
-      boots: 0,
-      jetpack: 0,
-      shield: 0,
-      hoverboard: false
-    };
+    this.activePowerups = { magnet: 0, multiplier: 0, boots: 0, jetpack: 0, shield: 0, hoverboard: false };
     this.runStats = {
       distance: 0,
       nearMisses: 0,
@@ -338,19 +374,38 @@ export class GameEngine {
       comboTimer: 0,
       passedBest: false,
       flashAlpha: 0,
-      flashColor: '#ffffff'
+      flashColor: '#ffffff',
+      level: 1
     };
     this.particles.reset();
-    if (this.onPowerupChange) this.onPowerupChange(this.activePowerups);
+    this.onPowerupChange(this.activePowerups);
   }
 
   start() {
     sounds.init();
+    this.showcaseTrainId = null;
     this.reset();
     this.state = 'play';
-    if (this.character.id === 'vikram') {
-      this.activePowerups.shield = 12;
-      this.onBanner?.('🤖 VIKRAM SHIELD ACTIVE!', '#c084fc');
+
+    // Dynamically load and spawn the EXACT selected train model immediately inside Live gameplay!
+    const selectedCfg = TRAINS.find((t) => t.id === this.selectedTrainId) || TRAINS[0];
+    this.objs.push({
+      t: 'train',
+      l: Math.random() < 0.5 ? -1 : 1,
+      z: 34,
+      len: 12 * selectedCfg.lengthFactor,
+      trainId: selectedCfg.id,
+      speedBonus: this.difficulty.trainSpeed * (selectedCfg.speedRating / 7)
+    });
+    this.firstTrainSpawned = true;
+    sounds.playTrainHorn();
+
+    if (this.character.id === 'arjun' || this.character.isSupreme) {
+      this.activePowerups.shield = this.character.isSupreme ? 18 : 12;
+      this.onBanner?.(
+        this.character.isSupreme ? 'AKANSHA SUPREME AURA ACTIVE' : 'CYBER SHIELD ACTIVE',
+        this.character.isSupreme ? '#ffd700' : '#c084fc'
+      );
       this.onPowerupChange({ ...this.activePowerups });
     }
     sounds.startBackgroundMusic();
@@ -376,8 +431,8 @@ export class GameEngine {
       this.flashColor = '#34d399';
       this.saveData();
       sounds.playHoverboard();
-      this.particles.addFloatingText('🛹 HOVERBOARD ON!', this.r.W / 2, this.r.base - 80, '#10b981');
-      if (this.onPowerupChange) this.onPowerupChange(this.activePowerups);
+      this.particles.addFloatingText('HOVERBOARD ON', this.r.W / 2, this.r.base - 80, '#10b981');
+      this.onPowerupChange(this.activePowerups);
     }
   }
 
@@ -387,24 +442,47 @@ export class GameEngine {
     const z = 74;
     let maxLen = 1;
 
-    if (r < 0.36) {
-      const trainCount = Math.random() < 0.38 ? 2 : 1;
+    // Level-based train progression: newer, faster, more complex trains unlock as you advance!
+    const allowedIds: TrainId[] =
+      this.level >= 4
+        ? ['city_metro', 'double_decker', 'cargo_freight', 'steam_loco', 'hazard_tanker', 'military_armored', 'royal_gold', 'bullet_train', 'neon_maglev', 'solar_hypertrain']
+        : this.level === 3
+        ? ['city_metro', 'double_decker', 'cargo_freight', 'steam_loco', 'hazard_tanker', 'military_armored', 'royal_gold']
+        : this.level === 2
+        ? ['city_metro', 'double_decker', 'cargo_freight', 'steam_loco', 'hazard_tanker']
+        : ['city_metro', 'double_decker'];
+    const levelPool = TRAINS.filter((t) => allowedIds.includes(t.id));
+
+    const trainChance = Math.min(0.6, 0.4 + (this.level - 1) * 0.05);
+    const forceFirstTrain = !this.firstTrainSpawned;
+    if (forceFirstTrain || r < trainChance) {
+      const twinChance = Math.min(0.7, 0.36 + (this.level - 1) * 0.08);
+      const trainCount = !forceFirstTrain && Math.random() < twinChance ? 2 : 1;
+      const selectedCfg = TRAINS.find((t) => t.id === this.selectedTrainId) || TRAINS[0];
       for (let i = 0; i < trainCount; i++) {
-        const len = 8 + Math.random() * 9;
+        // Strict selected-train spawning: in default 'favorite' mode, 100% of trains match the exact selected model & logo.
+        const picked =
+          this.trainSpawnMode === 'favorite' || (forceFirstTrain && i === 0)
+            ? selectedCfg
+            : levelPool[Math.floor(Math.random() * levelPool.length)];
+        this.firstTrainSpawned = true;
+        const len = (9 + Math.random() * 8) * picked.lengthFactor;
         maxLen = Math.max(maxLen, len);
-        const isVande = Math.random() < 0.42;
         this.objs.push({
           t: 'train',
           l: L[i],
           z,
           len,
-          c: Math.random() < 0.5 ? 0 : 1,
-          trainType: isVande ? 'vande_bharat' : 'rajdhani',
-          speedBonus: this.difficulty.trainSpeed * (Math.random() < 0.62 ? 1 : 0)
+          trainId: picked.id,
+          speedBonus: this.difficulty.trainSpeed * (Math.random() < 0.65 ? 1 : 0) * (picked.speedRating / 7) * (1 + (this.level - 1) * 0.08)
         });
-        if (Math.random() < 0.3) sounds.playTrainHorn();
+        if (Math.random() < 0.32) sounds.playTrainHorn();
       }
-      if (trainCount === 1 && Math.random() < 0.78) {
+      if (trainCount === 1 && this.level >= 2 && Math.random() < 0.48) {
+        // Higher-level combo: oncoming train + adjacent barrier!
+        this.objs.push({ t: 'low', l: L[1], z: z + 2, len: 0.8 });
+        this.spawnCoinArc(L[1], z - 1.5);
+      } else if (trainCount === 1 && Math.random() < 0.8) {
         this.spawnCoinLine(L[1], z, 6);
       }
     } else if (r < 0.56) {
@@ -412,7 +490,6 @@ export class GameEngine {
       for (let i = 0; i < barrierCount; i++) {
         this.objs.push({ t: 'low', l: L[i], z, len: 0.8 });
       }
-      // Classic jump coin arc guiding player cleanly over the first low barrier!
       this.spawnCoinArc(L[0], z - 3.6);
       this.spawnCoinLine(L[2], z, 5);
     } else if (r < 0.7) {
@@ -426,11 +503,7 @@ export class GameEngine {
       }
       this.spawnCoinLine(L[2], z, 6);
     } else if (r < 0.87) {
-      const pTypes: Array<{
-        type: 'magnet' | 'multiplier' | 'boots' | 'jetpack' | 'shield';
-        icon: string;
-        color: string;
-      }> = [
+      const pTypes: Array<{ type: 'magnet' | 'multiplier' | 'boots' | 'jetpack' | 'shield'; icon: string; color: string }> = [
         { type: 'magnet', icon: '🧲', color: '#ff9933' },
         { type: 'multiplier', icon: '🪙', color: '#f59e0b' },
         { type: 'boots', icon: '👟', color: '#10b981' },
@@ -438,32 +511,22 @@ export class GameEngine {
         { type: 'shield', icon: '🛡️', color: '#a855f7' }
       ];
       const pChoice = pTypes[Math.floor(Math.random() * pTypes.length)];
-      this.objs.push({
-        t: 'powerup',
-        pType: pChoice.type,
-        icon: pChoice.icon,
-        color: pChoice.color,
-        l: L[0],
-        z,
-        len: 0.8
-      });
+      this.objs.push({ t: 'powerup', pType: pChoice.type, icon: pChoice.icon, color: pChoice.color, l: L[0], z, len: 0.8 });
       this.spawnCoinLine(L[0], z + 3, 5);
     } else if (r < 0.92) {
-      // Mystery Surprise Gift Box!
       this.objs.push({ t: 'mystery', l: L[0], z, len: 0.9, icon: '🎁', color: '#facc15' });
       this.spawnCoinLine(L[1], z, 5);
     } else if (r < 0.96) {
-      // Glowing Spring Trampoline Pad launching player high above tracks into arc coins!
       this.objs.push({ t: 'spring', l: L[0], z, len: 0.95 });
       this.spawnCoinArc(L[0], z + 2);
       this.spawnCoinLine(L[2], z, 5);
     } else {
-      // Rare high-value Diamond Star Gem!
       this.objs.push({ t: 'diamond', l: L[0], z, len: 0.8, y: 0.45 });
       this.spawnCoinLine(L[1], z, 5);
     }
 
-    this.spawnTimer = this.speed * 1.02 + 7.5 + Math.random() * 6.5 + maxLen;
+    const levelPace = Math.max(0.68, 1 - (this.level - 1) * 0.07);
+    this.spawnTimer = (this.speed * 0.94 + 7.2 + Math.random() * 5.0) * levelPace + maxLen;
   }
 
   spawnCoinLine(lane: number, startZ: number, count: number) {
@@ -484,6 +547,7 @@ export class GameEngine {
     const oldLane = this.lane;
     this.lane = Math.max(-1, Math.min(1, this.lane + dir));
     if (this.lane !== oldLane) {
+      this.pxVel += dir * 2.6; // Initial lateral impulse for snappy weight
       sounds.playLaneSwitch();
       if (this.jy < 0.2) this.r.spawnDust(this.px, this.jy, 4);
     }
@@ -492,23 +556,22 @@ export class GameEngine {
   jump() {
     if (this.state !== 'play' || this.activePowerups.jetpack > 0) return;
     if (this.jy === 0 && this.vy === 0) {
-      const jumpPower = this.activePowerups.boots > 0 ? 5.3 : 4.15;
+      const charJumpBoost = (this.character.stats.jump - 4) * 0.14;
+      const jumpPower = (this.activePowerups.boots > 0 ? 5.6 : 4.45) + charJumpBoost;
       this.vy = jumpPower;
       this.jy = 0.0001;
       this.sl = 0;
       this.jumpBuffer = 0;
       sounds.playJump();
     } else {
-      // Input buffer: fire jump immediately upon touchdown
-      this.jumpBuffer = 0.15;
+      this.jumpBuffer = 0.16;
     }
   }
 
   slide() {
     if (this.state !== 'play' || this.activePowerups.jetpack > 0) return;
-    const slideDuration = this.character.id === 'sheru' ? 0.95 : 0.75;
-    this.sl = slideDuration;
-    if (this.jy > 0) this.vy = -8.8; // Crisp fast-dive slam
+    this.sl = this.character.id === 'meera' ? 0.58 : 0.78;
+    if (this.jy > 0) this.vy = -9.6; // High-gravity fast-dive slam
     this.slideBuffer = 0;
     sounds.playSlide();
     this.r.spawnDust(this.px, this.jy, 6, true);
@@ -519,37 +582,33 @@ export class GameEngine {
     this.runStats.combo = Math.min(5, this.runStats.combo + 1);
     this.runStats.maxCombo = Math.max(this.runStats.maxCombo, this.runStats.combo);
     this.runStats.comboTimer = 4.5;
-    const pts = 40 * this.runStats.combo;
+    const pts = 50 * this.runStats.combo;
     this.bonusScore += pts;
-    this.shake = Math.max(this.shake, 0.12);
+    this.shake = Math.max(this.shake, 0.16);
+    this.stumble = Math.max(this.stumble, 0.28);
     this.chaserDist = Math.max(1.5, this.chaserDist - 0.8);
     this.flashAlpha = 0.14;
     this.flashColor = '#fde047';
     sounds.playNearMiss(this.runStats.combo);
     this.r.spawnCoinBurst(this.px, this.jy + 0.35);
-    this.particles.addFloatingText(
-      `⚡ CLOSE CALL x${this.runStats.combo}! +${pts}`,
-      this.r.W / 2,
-      this.r.base - 145,
-      '#fef08a'
-    );
+    this.r.spawnRailSparks(this.px, 4);
+    this.particles.addFloatingText(`CLOSE CALL x${this.runStats.combo}! +${pts}`, this.r.W / 2, this.r.base - 145, '#fef08a');
     this.advanceMission('nearmiss_3', 1);
-    if (this.runStats.nearMisses >= 5) {
-      this.unlockAward('close_5');
-    }
+    if (this.runStats.nearMisses >= 5) this.unlockAward('close_5');
   }
 
   crash(): boolean {
     if (this.activePowerups.shield > 0) {
       this.activePowerups.shield = 0;
-      this.shake = 0.34;
+      this.shake = 0.36;
+      this.stumble = 0.55;
       this.hitStop = 0.055;
       this.flashAlpha = 0.42;
       this.flashColor = '#c084fc';
       sounds.playShieldBreak();
       this.r.spawnExplosion(this.px, this.jy);
-      this.particles.addFloatingText('🛡️ SHIELD BLOCKED!', this.r.W / 2, this.r.base - 105, '#c084fc');
-      if (this.onPowerupChange) this.onPowerupChange({ ...this.activePowerups });
+      this.particles.addFloatingText('SHIELD BLOCKED', this.r.W / 2, this.r.base - 105, '#c084fc');
+      this.onPowerupChange({ ...this.activePowerups });
       this.objs = this.objs.filter((o) => o.z > 3.5 || o.z < -2.5 || o.t === 'coin' || o.t === 'powerup');
       return false;
     }
@@ -557,19 +616,20 @@ export class GameEngine {
     if (this.activePowerups.hoverboard) {
       this.activePowerups.hoverboard = false;
       this.shake = 0.38;
+      this.stumble = 0.55;
       this.hitStop = 0.055;
       this.flashAlpha = 0.36;
       this.flashColor = '#34d399';
       sounds.playShieldBreak();
       this.r.spawnExplosion(this.px, this.jy);
-      this.particles.addFloatingText('🛹 HOVERBOARD SAVED YOU!', this.r.W / 2, this.r.base - 100, '#10b981');
-      if (this.onPowerupChange) this.onPowerupChange({ ...this.activePowerups });
+      this.particles.addFloatingText('HOVERBOARD SAVED YOU', this.r.W / 2, this.r.base - 100, '#10b981');
+      this.onPowerupChange({ ...this.activePowerups });
       this.objs = this.objs.filter((o) => o.z > 3 || o.z < -2);
       return false;
     }
 
     this.state = 'over';
-    this.shake = 0.6;
+    this.shake = 0.65;
     this.hitStop = 0.07;
     this.flashAlpha = 0.52;
     this.flashColor = '#ef4444';
@@ -586,22 +646,25 @@ export class GameEngine {
     this.totalRupees += this.coins;
     this.runStats.distance = Math.floor(this.dist / 2);
     this.unlockAward('first_run');
-    if (this.totalRupees >= 100) {
-      this.unlockAward('coin_100');
-    }
+    if (this.totalRupees >= 100) this.unlockAward('coin_100');
     this.saveData();
 
-    if (this.onGameOver) {
-      this.onGameOver(finalScore, this.coins, this.highScore, isNewBest, { ...this.runStats });
-    }
+    this.onGameOver(finalScore, this.coins, this.highScore, isNewBest, { ...this.runStats });
     return true;
   }
 
   calculateScore(): number {
-    const multi =
-      (this.activePowerups.multiplier > 0 ? 2 : 1) *
-      this.difficulty.multi *
-      (this.character.id === 'babu' ? 1.2 : 1.0);
+    const charMulti =
+      this.character.isSupreme
+        ? 1.6
+        : this.character.id === 'ishaan'
+        ? 1.4
+        : this.character.id === 'ananya'
+        ? 1.25
+        : this.character.id === 'zoya'
+        ? 1.1
+        : 1.0;
+    const multi = (this.activePowerups.multiplier > 0 ? 2 : 1) * this.difficulty.multi * charMulti;
     return Math.floor((this.dist / 2 + this.coins * 10 + this.bonusScore) * multi);
   }
 
@@ -625,56 +688,68 @@ export class GameEngine {
       return;
     }
 
-    this.speed = Math.min(
-      this.difficulty.speedMax,
-      this.difficulty.speedBase + this.dist * this.difficulty.accel
-    );
+    const basePlusStats = this.difficulty.speedBase + (this.character.stats.speed - 4) * 0.45 + (this.level - 1) * 0.7;
+    this.speed = Math.min(this.difficulty.speedMax + 8, basePlusStats + this.dist * this.difficulty.accel);
     const jetpackActive = this.activePowerups.jetpack > 0;
-    const effectiveSpeed = jetpackActive ? this.speed * 1.2 : this.speed;
+    const effectiveSpeed = jetpackActive ? this.speed * 1.22 : this.speed;
     const prevDistM = Math.floor(this.dist / 2);
     this.dist += effectiveSpeed * dt;
     const curDistM = Math.floor(this.dist / 2);
     this.runStats.distance = curDistM;
+    this.inTunnel = this.r.isInTunnel;
+    if (this.inTunnel) {
+      // Subtle high-speed tunnel air-pressure rumble
+      this.shake = Math.max(this.shake, 0.025 + Math.sin(this.t * 28) * 0.01);
+    }
+    if (this.stumble > 0) this.stumble = Math.max(0, this.stumble - dt);
 
-    if (curDistM > prevDistM) {
-      this.advanceMission('dist_500', curDistM - prevDistM);
+    const newLevel = 1 + Math.floor(curDistM / 250);
+    if (newLevel > this.level) {
+      this.level = newLevel;
+      this.runStats.level = newLevel;
+      this.flashAlpha = 0.2;
+      this.flashColor = '#38bdf8';
+      sounds.playMilestone();
+      const unlockMsg =
+        newLevel === 2
+          ? 'LEVEL 2 · FREIGHT & STEAM UNLOCKED'
+          : newLevel === 3
+          ? 'LEVEL 3 · ARMORED & ROYAL UNLOCKED'
+          : newLevel === 4
+          ? 'LEVEL 4 · 2070 HYPERTRAINS UNLOCKED'
+          : `LEVEL ${newLevel} · MAX OVERDRIVE`;
+      this.onBanner?.(unlockMsg, '#38bdf8');
     }
 
-    if (curDistM >= 1000) {
-      this.unlockAward('legend_1000');
-    }
+    if (curDistM > prevDistM) this.advanceMission('dist_500', curDistM - prevDistM);
+    if (curDistM >= 1000) this.unlockAward('legend_1000');
 
-    // Distance milestones with Rupee bonus & fanfare
     if (curDistM >= this.nextMilestone) {
-      const raniBonus = this.character.id === 'rani' ? 5 : 0;
-      const reward = 25 + raniBonus;
+      const reward = this.character.isSupreme ? 120 : 60;
       this.coins += reward;
-      this.bonusScore += 150;
+      this.bonusScore += 180;
       this.flashAlpha = 0.22;
       this.flashColor = '#fde047';
       sounds.playMilestone();
-      this.particles.addFloatingText(
-        `🏁 ${this.nextMilestone}m! +₹${reward}`,
-        this.r.W / 2,
-        this.r.base - 165,
-        '#fde047'
-      );
-      this.onBanner?.(`🏁 ${this.nextMilestone}m MILESTONE! +₹${reward}`, '#fde047');
+      this.onBanner?.(`${this.nextMilestone}m MILESTONE! +${reward} COINS`, '#fde047');
       this.nextMilestone += this.nextMilestone < 1000 ? 250 : 500;
     }
 
-    this.px += (this.lane - this.px) * Math.min(1, dt * 16);
+    // Second-order spring-damper inertia for silky-smooth lane switching
+    const stiffness = this.character.isSupreme ? 240 : 190;
+    const damping = this.character.isSupreme ? 24 : 20;
+    const force = (this.lane - this.px) * stiffness - this.pxVel * damping;
+    this.pxVel += force * dt;
+    this.px += this.pxVel * dt;
+
     this.chaserX += (this.px - this.chaserX) * Math.min(1, dt * 6.5);
     const chaserTarget = jetpackActive ? 5.2 : 2.3 + Math.min(1.6, this.dist * 0.002);
     this.chaserDist += (chaserTarget - this.chaserDist) * Math.min(1, dt * 1.4);
-    const targetTilt = Math.max(-1, Math.min(1, (this.lane - this.px) * 1.85));
-    this.tilt += (targetTilt - this.tilt) * Math.min(1, dt * 12);
+    const targetTilt = Math.max(-1, Math.min(1, this.pxVel * 0.24));
+    this.tilt += (targetTilt - this.tilt) * Math.min(1, dt * 14);
 
-    // Input buffer countdown
     if (this.jumpBuffer > 0) this.jumpBuffer -= dt;
     if (this.slideBuffer > 0) this.slideBuffer -= dt;
-
-    // Combo decay countdown
     if (this.runStats.combo > 1) {
       this.runStats.comboTimer -= dt;
       if (this.runStats.comboTimer <= 0) {
@@ -683,7 +758,7 @@ export class GameEngine {
       }
     }
 
-    // Vertical Physics (Jetpack flight vs Gravity jump)
+    // Accurate Gravity + Air Resistance vertical physics
     if (jetpackActive) {
       this.jy += (1.92 - this.jy) * Math.min(1, dt * 6);
       this.vy = 0;
@@ -695,29 +770,39 @@ export class GameEngine {
         this.spawnCoinLine(lanePick, 56, 3);
       }
     } else if (this.jy > 0 || this.vy > 0) {
-      this.vy -= 9.8 * dt;
+      const baseGrav = this.character.id === 'rohan' || this.weatherId === 'cosmic_starfall' ? 7.8 : 11.2;
+      // Slightly heavier crisp air-resistance & gravity feel inside tunnels
+      const gravity = this.inTunnel ? baseGrav * 1.1 : baseGrav;
+      const airDrag = this.inTunnel ? 0.28 : 0.18;
+      this.vy -= (gravity + this.vy * airDrag) * dt;
       this.jy += this.vy * dt;
       if (this.jy <= 0) {
+        const impact = Math.min(0.22, Math.abs(this.vy) * 0.024);
+        this.shake = Math.max(this.shake, impact);
         this.jy = 0;
         this.vy = 0;
-        this.r.spawnDust(this.px, 0, 5);
-        if (this.jumpBuffer > 0) {
-          this.jump();
-        }
+        this.r.spawnDust(this.px, 0, 6);
+        sounds.playFootstep(this.theme.wetRails);
+        if (this.jumpBuffer > 0) this.jump();
+      }
+    } else {
+      // Ground footstep rhythm audio
+      this.footstepTimer -= dt * (effectiveSpeed / 18);
+      if (this.footstepTimer <= 0 && this.sl <= 0) {
+        this.footstepTimer = 0.28;
+        sounds.playFootstep(this.theme.wetRails);
       }
     }
 
-    // Sliding timer
     if (this.sl > 0) {
       this.sl -= dt;
-      if (Math.random() < 0.4) {
-        this.r.spawnDust(this.px, 0, 1, true);
-      }
+      if (Math.random() < 0.42) this.r.spawnDust(this.px, 0, 1, true);
+      if (Math.random() < 0.35) this.r.spawnRailSparks(this.px, 1);
     } else if (!jetpackActive && this.jy === 0 && Math.random() < 0.22) {
       this.r.spawnDust(this.px, 0, 1);
     }
 
-    // Powerups Countdown
+    // Power-ups countdown
     let powerupChanged = false;
     let anyActive = false;
     for (const key of ['magnet', 'multiplier', 'boots', 'jetpack', 'shield'] as const) {
@@ -737,89 +822,69 @@ export class GameEngine {
       this.onPowerupChange({ ...this.activePowerups });
     }
 
-    // Obstacle Spawning
     this.spawnTimer -= effectiveSpeed * dt;
     if (this.spawnTimer <= 0) this.spawn();
 
-    // Magnet Attraction Distance
-    const magnetActive = this.activePowerups.magnet > 0;
-    const magnetReach = this.character.id === 'ananya' ? 35 : 28;
+    const magnetActive = this.activePowerups.magnet > 0 || this.character.isSupreme;
+    const magnetReach = this.character.isSupreme
+      ? 24 + (this.activePowerups.magnet > 0 ? 18 : 0)
+      : 22 + this.character.stats.magnet * 2.2;
 
-    // Update Obstacles, Collisions & Near-Misses
     for (const o of this.objs) {
       const objSpeed = effectiveSpeed + (o.speedBonus || 0);
       o.z -= objSpeed * dt;
 
-      // Magnet pull
-      if (o.t === 'coin' && !o.d && magnetActive && o.z < magnetReach && o.z > 0) {
-        o.l += (this.px - o.l) * Math.min(1, dt * 11);
+      // High-speed train pass-by camera shake, rail sparks & Doppler whoosh
+      if (o.t === 'train' && !o.pb && o.z < 2 && o.z + o.len > 0 && Math.abs(this.px - o.l) > 0.72) {
+        o.pb = 1;
+        this.shake = Math.max(this.shake, 0.16);
+        this.r.spawnRailSparks(o.l, 5);
+        sounds.playTrainPassBy();
+      }
+
+      if (o.t === 'coin' && !o.d && magnetActive && o.z < magnetReach && o.z > -0.5) {
+        o.l += (this.px - o.l) * Math.min(1, dt * 12);
       }
 
       const laneDist = Math.abs(this.px - o.l);
-      // Direct Hitbox
       if (laneDist < 0.58 && o.z < 0.65 && o.z + o.len > -0.65) {
         if (o.t === 'coin') {
           if (!o.d) {
             o.d = 1;
-            const coinGain = this.activePowerups.multiplier > 0 ? 2 : 1;
+            const coinGain = (this.activePowerups.multiplier > 0 ? 2 : 1) * (this.character.isSupreme ? 3 : 1);
             this.coins += coinGain;
             sounds.playCoin();
             this.r.spawnCoinBurst(this.px, this.jy);
             this.advanceMission('coins_50', coinGain);
-            if (coinGain > 1) {
-              this.particles.addFloatingText('+₹2', this.r.W / 2, this.r.base - 110, '#ffd15c');
-            }
-            if (this.totalRupees + this.coins >= 100) {
-              this.unlockAward('coin_100');
-            }
+            if (this.totalRupees + this.coins >= 100) this.unlockAward('coin_100');
           }
         } else if (o.t === 'diamond') {
           if (!o.d) {
             o.d = 1;
-            const raniBonus = this.character.id === 'rani' ? 5 : 0;
-            const gain = 15 + raniBonus;
+            const gain = this.character.isSupreme ? 80 : 35;
             this.coins += gain;
-            this.bonusScore += 250;
+            this.bonusScore += 280;
             this.awardPoints += 50;
             sounds.playMysteryBox();
             this.flashAlpha = 0.26;
             this.flashColor = '#38bdf8';
             this.r.spawnCoinBurst(this.px, this.jy + 0.45);
-            this.particles.addFloatingText(
-              `💎 DIAMOND +₹${gain}! +50 AP`,
-              this.r.W / 2,
-              this.r.base - 135,
-              '#38bdf8'
-            );
-            this.onBanner?.(`💎 DIAMOND +₹${gain}! (+50 AP)`, '#38bdf8');
+            this.onBanner?.(`DIAMOND +${gain} COINS`, '#38bdf8');
             this.advanceMission('coins_50', gain);
             this.unlockAward('diamond_gem');
-            if (this.totalRupees + this.coins >= 100) {
-              this.unlockAward('coin_100');
-            }
-            this.onAwardsChange?.(
-              this.awards.map((item) => ({ ...item })),
-              this.awardPoints
-            );
+            this.onAwardsChange?.(this.awards.map((item) => ({ ...item })), this.awardPoints);
           }
         } else if (o.t === 'spring') {
           if (!o.d && this.jy < 0.75) {
             o.d = 1;
-            this.vy = 6.2;
+            this.vy = 6.8;
             this.jy = Math.max(0.05, this.jy);
             this.sl = 0;
             sounds.playJump();
             this.flashAlpha = 0.2;
             this.flashColor = '#10b981';
             this.r.spawnDust(this.px, 0, 8);
-            this.r.spawnCoinBurst(this.px, 0.2);
-            this.particles.addFloatingText(
-              '🌀 SUPER SPRING!',
-              this.r.W / 2,
-              this.r.base - 130,
-              '#34d399'
-            );
-            this.onBanner?.('🌀 SUPER SPRING!', '#34d399');
+            this.onBanner?.('SUPER SPRING BOOST', '#34d399');
           }
         } else if (o.t === 'powerup') {
           if (!o.d) {
@@ -828,25 +893,17 @@ export class GameEngine {
             if (o.pType) {
               const dur =
                 o.pType === 'jetpack'
-                  ? 7
+                  ? this.character.id === 'tara' ? 10 : 7
                   : o.pType === 'shield'
-                  ? 12
+                  ? this.character.id === 'karan' ? 20 : 12
                   : this.getUpgradeDuration(`${o.pType}_upgrade`, 10);
               this.activePowerups[o.pType] = dur;
-              if (o.pType === 'jetpack') {
-                this.unlockAward('jet_pilot');
-              }
+              if (o.pType === 'jetpack') this.unlockAward('jet_pilot');
             }
             this.flashAlpha = 0.2;
             this.flashColor = o.color || '#ffd700';
             this.r.spawnCoinBurst(this.px, this.jy + 0.3);
-            this.particles.addFloatingText(
-              `${o.icon} ${o.pType === 'jetpack' ? 'JETPACK!' : o.pType === 'shield' ? 'SHIELD ON!' : 'POWER-UP!'}`,
-              this.r.W / 2,
-              this.r.base - 120,
-              o.color || '#ffd700'
-            );
-            if (this.onPowerupChange) this.onPowerupChange({ ...this.activePowerups });
+            this.onPowerupChange({ ...this.activePowerups });
           }
         } else if (o.t === 'mystery') {
           if (!o.d) {
@@ -856,36 +913,18 @@ export class GameEngine {
             this.flashColor = '#fde047';
             this.r.spawnCoinBurst(this.px, this.jy + 0.4);
             const roll = Math.random();
-            let msg = '🎁 +₹50 JACKPOT!';
-            let col = '#fde047';
-            if (roll < 0.3) {
-              this.coins += 50;
-              this.advanceMission('coins_50', 50);
-            } else if (roll < 0.5) {
-              this.coins += 100;
-              msg = '💎 MEGA BOX +₹100!';
-              col = '#38bdf8';
-              this.advanceMission('coins_50', 100);
+            if (roll < 0.45) {
+              this.coins += 200;
+              this.onBanner?.('MYSTERY BOX +200 COINS', '#fde047');
             } else if (roll < 0.7) {
-              this.activePowerups.shield = 12;
-              msg = '🎁 FREE SHIELD BUBBLE!';
-              col = '#c084fc';
-            } else if (roll < 0.85) {
-              this.activePowerups.jetpack = 7;
-              msg = '🎁 FREE JETPACK!';
-              col = '#38bdf8';
-              this.unlockAward('jet_pilot');
+              this.activePowerups.shield = 14;
+              this.onBanner?.('MYSTERY SHIELD BUBBLE', '#c084fc');
             } else {
-              this.activePowerups.multiplier = this.getUpgradeDuration('multiplier_upgrade', 10);
-              msg = '🎁 2X SONA BOOST!';
-              col = '#fbbf24';
+              this.activePowerups.jetpack = 8;
+              this.onBanner?.('MYSTERY JETPACK', '#38bdf8');
+              this.unlockAward('jet_pilot');
             }
-            if (this.totalRupees + this.coins >= 100) {
-              this.unlockAward('coin_100');
-            }
-            this.onPowerupChange?.({ ...this.activePowerups });
-            this.particles.addFloatingText(msg, this.r.W / 2, this.r.base - 140, col);
-            this.onBanner?.(msg, col);
+            this.onPowerupChange({ ...this.activePowerups });
           }
         } else if (
           !jetpackActive &&
@@ -905,7 +944,6 @@ export class GameEngine {
         laneDist >= 0.62 &&
         laneDist <= 1.24
       ) {
-        // Thrilling side-swipe near miss!
         o.nm = 1;
         this.triggerNearMiss();
       }
@@ -915,14 +953,12 @@ export class GameEngine {
     this.particles.update(dt);
     this.score = this.calculateScore();
 
-    // Live mid-run New Best celebration
     if (this.highScore > 0 && !this.runStats.passedBest && this.score > this.highScore) {
       this.runStats.passedBest = true;
       this.flashAlpha = 0.25;
       this.flashColor = '#fde047';
       sounds.playMilestone();
-      this.particles.addFloatingText('👑 NEW HIGH SCORE!', this.r.W / 2, this.r.base - 190, '#fde047');
-      this.onBanner?.('👑 NEW HIGH SCORE!', '#fde047');
+      this.onBanner?.('NEW HIGH SCORE', '#fde047');
     }
 
     this.hudUiTimer += dt;
@@ -943,6 +979,7 @@ export class GameEngine {
       speedRatio,
       px: this.px,
       jy: this.jy,
+      vy: this.vy,
       sl: this.sl,
       tilt: this.tilt,
       run: this.run,
@@ -955,7 +992,9 @@ export class GameEngine {
       hasShield: this.activePowerups.hoverboard,
       hasBoots: this.activePowerups.boots > 0,
       hasJetpack: this.activePowerups.jetpack > 0,
-      hasShieldBubble: this.activePowerups.shield > 0
+      hasShieldBubble: this.activePowerups.shield > 0,
+      stumble: this.stumble,
+      showcaseTrainId: this.showcaseTrainId
     });
   }
 }

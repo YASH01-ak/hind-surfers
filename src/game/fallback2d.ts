@@ -253,6 +253,7 @@ export class Fallback2DRenderer {
       dist, t, dt, speedRatio, px, jy, sl, tilt, run, shake, chaserX, chaserDist, objs,
       character, theme, hasShield, hasBoots, hasJetpack, hasShieldBubble
     } = params;
+    const fogCss = `rgba(${(theme.fogHex >> 16) & 255},${(theme.fogHex >> 8) & 255},${theme.fogHex & 255},`;
     if (this.W <= 0 || this.H <= 0) this.resize();
     const ctx = this.ctx;
     const W = this.W, H = this.H, hz = this.hz, LW = this.LW;
@@ -276,12 +277,12 @@ export class Fallback2DRenderer {
 
     // Sun / moon corona & disc
     const sunOuter = ctx.createRadialGradient(sunX, sunY, 4, sunX, sunY, LW * 2.2);
-    sunOuter.addColorStop(0, theme.id === 'mumbai' ? 'rgba(210,238,252,0.85)' : 'rgba(255,244,214,0.95)');
-    sunOuter.addColorStop(0.18, `${theme.fogCss}0.45)`);
-    sunOuter.addColorStop(1, `${theme.fogCss}0)`);
+    sunOuter.addColorStop(0, theme.particleMode === 'rain' ? 'rgba(210,238,252,0.85)' : 'rgba(255,244,214,0.95)');
+    sunOuter.addColorStop(0.18, `${fogCss}0.45)`);
+    sunOuter.addColorStop(1, `${fogCss}0)`);
     ctx.fillStyle = sunOuter;
     this.circle(sunX, sunY, LW * 2.2);
-    ctx.fillStyle = theme.sunColor;
+    ctx.fillStyle = theme.swatchColors[2];
     this.circle(sunX, sunY, Math.max(15, LW * 0.18));
 
     // Drifting clouds
@@ -300,7 +301,7 @@ export class Fallback2DRenderer {
     }
 
     // Distant mountain peaks & layered skyline silhouette
-    if (theme.id === 'himalaya') {
+    if (theme.particleMode === 'snow') {
       for (let i = 0; i < 9; i++) {
         const px = (i / 8) * W;
         const pw = W * 0.22;
@@ -318,13 +319,13 @@ export class Fallback2DRenderer {
     for (const b of this.skyline) {
       const bx = b.x * W, bw = b.w * W, bh = b.h * hz;
       ctx.fillStyle =
-        theme.id === 'cyber'
+        theme.particleMode === 'neon'
           ? 'rgba(15,6,40,0.82)'
-          : theme.id === 'himalaya'
+          : theme.particleMode === 'snow'
           ? 'rgba(51,65,85,0.48)'
           : 'rgba(58,34,62,0.58)';
       ctx.fillRect(bx, hz - bh, bw, bh + 4);
-      if (theme.id === 'cyber') {
+      if (theme.particleMode === 'neon') {
         ctx.strokeStyle = 'rgba(0,245,212,0.35)';
         ctx.lineWidth = 1;
         ctx.strokeRect(bx, hz - bh, bw, bh + 2);
@@ -337,7 +338,7 @@ export class Fallback2DRenderer {
       if (b.spire) ctx.fillRect(bx + bw * 0.46, hz - bh * 1.45, Math.max(2, bw * 0.08), bh * 0.45);
       // Tiny distant lit city windows
       if (bh > 22 && bw > 14) {
-        ctx.fillStyle = theme.id === 'cyber' ? 'rgba(0,245,212,0.55)' : 'rgba(255,224,148,0.45)';
+        ctx.fillStyle = theme.particleMode === 'neon' ? 'rgba(0,245,212,0.55)' : 'rgba(255,224,148,0.45)';
         for (let wy = 8; wy < bh - 8; wy += 10) {
           for (let wx = 4; wx < bw - 5; wx += 8) {
             if (((Math.round(bx) + wx + wy) % 3) === 0) ctx.fillRect(bx + wx, hz - bh + wy, 3, 4);
@@ -362,15 +363,15 @@ export class Fallback2DRenderer {
 
     // Ground & side structures (theme-aware terrain)
     const groundGrad = ctx.createLinearGradient(0, hz, 0, H);
-    if (theme.id === 'himalaya') {
+    if (theme.particleMode === 'snow') {
       groundGrad.addColorStop(0, '#cbd5e1');
       groundGrad.addColorStop(0.32, '#94a3b8');
       groundGrad.addColorStop(1, '#334155');
-    } else if (theme.id === 'mumbai') {
+    } else if (theme.particleMode === 'rain' || theme.particleMode === 'thunder') {
       groundGrad.addColorStop(0, '#2c414d');
       groundGrad.addColorStop(0.32, '#18262e');
       groundGrad.addColorStop(1, '#091016');
-    } else if (theme.id === 'cyber') {
+    } else if (theme.particleMode === 'neon' || theme.particleMode === 'cosmic') {
       groundGrad.addColorStop(0, '#210f4a');
       groundGrad.addColorStop(0.32, '#0f0829');
       groundGrad.addColorStop(1, '#040112');
@@ -382,7 +383,7 @@ export class Fallback2DRenderer {
     ctx.fillStyle = groundGrad;
     ctx.fillRect(-40, hz, W + 80, H - hz + 50);
 
-    const pal = theme.buildingCss;
+    const pal = theme.buildingPalette;
     for (let k = 22; k >= 0; k--) {
       const zz = k * 8 - (dist % 8);
       if (zz < -5) continue;
@@ -395,15 +396,10 @@ export class Fallback2DRenderer {
         const bh = (1.85 + ((hash >>> 5) & 7) * 0.35) * LW * s;
         const x = this.X(sd * 2.88, zz);
         const y = this.Y(zz);
-        const p = pal[(hash >>> 8) % pal.length];
-        const bg = ctx.createLinearGradient(x - bw / 2, 0, x + bw / 2, 0);
-        bg.addColorStop(0, sunX > x ? p.side : p.rim);
-        bg.addColorStop(0.5, p.front);
-        bg.addColorStop(1, sunX > x ? p.rim : p.side);
-        ctx.fillStyle = bg;
+        const baseHex = pal[(hash >>> 8) % pal.length];
+        ctx.fillStyle = '#' + baseHex.toString(16).padStart(6, '0');
         ctx.fillRect(x - bw / 2, y - bh, bw, bh);
-        // Snow cap on rooftops in Himalaya Snow
-        if (theme.id === 'himalaya') {
+        if (theme.particleMode === 'snow') {
           ctx.fillStyle = 'rgba(248,250,252,0.88)';
           ctx.fillRect(x - bw / 2 - 1, y - bh - 2 * s, bw + 2, Math.max(2, 6 * s));
         }
@@ -413,72 +409,23 @@ export class Fallback2DRenderer {
           ctx.fill();
         }
         const winW = bw * 0.18, winH = bh * 0.2;
-        ctx.fillStyle = ((hash >>> 12) & 3) === 0 ? (theme.id === 'cyber' ? '#00f5d4' : '#ffd888') : 'rgba(22,14,34,0.82)';
+        ctx.fillStyle = ((hash >>> 12) & 3) === 0 ? (theme.particleMode === 'neon' ? '#00f5d4' : '#ffd888') : 'rgba(22,14,34,0.82)';
         ctx.fillRect(x - bw * 0.30, y - bh * 0.72, winW, winH);
         ctx.fillRect(x + bw * 0.12, y - bh * 0.72, winW, winH);
         if (f > 0.02) {
-          ctx.fillStyle = `${theme.fogCss}${f * 0.72})`;
+          ctx.fillStyle = `${fogCss}${f * 0.72})`;
           ctx.fillRect(x - bw / 2, y - bh, bw, bh);
         }
-
-        // Trackside trees (pine in snow, palm in sunset/monsoon, glowing pylon in neon)
-        if ((idx + (sd > 0 ? 1 : 0)) % 2 === 0 && zz > 1) {
-          const tx = this.X(sd * 2.15, zz);
-          if (theme.id === 'himalaya') {
-            const th = 1.45 * LW * s;
-            const tw = 0.46 * LW * s;
-            ctx.fillStyle = '#3b2f2f';
-            ctx.fillRect(tx - tw * 0.1, y - th * 0.25, tw * 0.2, th * 0.25);
-            ctx.fillStyle = '#1e3a2f';
-            this.poly(tx - tw, y - th * 0.2, tx, y - th, tx + tw, y - th * 0.2);
-            ctx.fillStyle = 'rgba(248,250,252,0.85)';
-            this.poly(tx - tw * 0.52, y - th * 0.58, tx, y - th, tx + tw * 0.52, y - th * 0.58);
-          } else if (theme.id === 'cyber') {
-            ctx.fillStyle = 'rgba(0,245,212,0.75)';
-            ctx.fillRect(tx - 1.5, y - 1.2 * LW * s, Math.max(2, 3 * s), 1.2 * LW * s);
-          } else {
-            const th = 1.55 * LW * s;
-            ctx.fillStyle = '#3a2b28';
-            ctx.fillRect(tx - Math.max(1.5, 4 * s), y - th, Math.max(3, 8 * s), th);
-            ctx.fillStyle = theme.id === 'mumbai' ? '#1f5246' : '#2f5d38';
-            this.circle(tx, y - th, 0.34 * LW * s);
-            this.circle(tx - 0.18 * LW * s, y - th * 0.9, 0.24 * LW * s);
-            this.circle(tx + 0.18 * LW * s, y - th * 0.9, 0.24 * LW * s);
-          }
-        }
       }
     }
 
-    // Track ballast & flecks (snow-dusted or wet monsoon sheen)
     const ballastGrad = ctx.createLinearGradient(0, hz, 0, H);
-    if (theme.id === 'himalaya') {
-      ballastGrad.addColorStop(0, '#cbd5e1');
-      ballastGrad.addColorStop(0.4, '#64748b');
-      ballastGrad.addColorStop(1, '#334155');
-    } else if (theme.id === 'mumbai') {
-      ballastGrad.addColorStop(0, '#5a6e7c');
-      ballastGrad.addColorStop(0.4, '#293540');
-      ballastGrad.addColorStop(1, '#111820');
-    } else {
-      ballastGrad.addColorStop(0, '#806466');
-      ballastGrad.addColorStop(0.4, '#413740');
-      ballastGrad.addColorStop(1, '#1d1920');
-    }
+    ballastGrad.addColorStop(0, '#64748b');
+    ballastGrad.addColorStop(0.4, '#334155');
+    ballastGrad.addColorStop(1, '#111820');
     ctx.fillStyle = ballastGrad;
     this.poly(this.X(-2.25, 320), this.Y(320), this.X(2.25, 320), this.Y(320), this.X(2.25, -6), this.Y(-6), this.X(-2.25, -6), this.Y(-6));
-    const fShift = dist % 16;
-    for (let rep = 0; rep < 3; rep++) {
-      for (const fl of this.ballastFlecks) {
-        const zz = rep * 16 + fl.zOffset - fShift;
-        if (zz < -2 || zz > 44) continue;
-        const s = this.S(zz);
-        const sz = Math.max(0.8, fl.size * LW * s);
-        ctx.fillStyle = fl.tone > 0.5 ? `rgba(210,195,180,${(1 - zz / 46) * 0.34})` : `rgba(18,14,22,${(1 - zz / 46) * 0.28})`;
-        ctx.fillRect(this.X(fl.laneOffset, zz), this.Y(zz), sz * 1.4, sz);
-      }
-    }
 
-    // Beveled concrete sleepers with steel tie plates & frosted snow option
     for (let k = 0; k < 46; k++) {
       const zz = k * 2.5 - (dist % 2.5);
       if (zz < -5) continue;
@@ -488,12 +435,9 @@ export class Fallback2DRenderer {
       const f = this.fog(zz);
       ctx.fillStyle = `rgba(0,0,0,${0.48 * (1 - f)})`;
       ctx.fillRect(sx, sy + sh * 0.72, sw, sh * 0.42);
-      ctx.fillStyle = theme.id === 'himalaya' ? '#b8c4d0' : '#928588';
+      ctx.fillStyle = theme.particleMode === 'snow' ? '#b8c4d0' : '#928588';
       ctx.fillRect(sx, sy, sw, sh * 0.78);
-      ctx.fillStyle =
-        theme.id === 'himalaya'
-          ? `rgba(255,255,255,${0.65 * (1 - f)})`
-          : `rgba(255,214,154,${0.38 * (1 - f)})`;
+      ctx.fillStyle = `rgba(255,214,154,${0.32 * (1 - f)})`;
       ctx.fillRect(sx, sy, sw, Math.max(1.5, sh * 0.2));
       if (zz < 26) {
         ctx.fillStyle = '#334155';
@@ -544,18 +488,6 @@ export class Fallback2DRenderer {
       ctx.fillRect(xR - pw / 2, top, pw, y - top);
       ctx.strokeStyle = '#261e30'; ctx.lineWidth = Math.max(1.5, 0.07 * LW * s);
       ctx.beginPath(); ctx.moveTo(xL, top + 0.16 * LW * s); ctx.lineTo(xR, top + 0.16 * LW * s); ctx.stroke();
-      if (theme.bunting) {
-        const flags = 8;
-        const flagCols = ['#ff595e', '#ffca3a', '#8ac926', '#1982c4', '#f15bb5'];
-        for (let fi = 0; fi < flags; fi++) {
-          const fx = xL + ((xR - xL) * (fi + 0.5)) / flags;
-          const fy = top + 0.18 * LW * s;
-          const fh = 0.24 * LW * s;
-          const fw = (xR - xL) / (flags * 1.4);
-          ctx.fillStyle = flagCols[(fi + k) % flagCols.length];
-          this.poly(fx - fw / 2, fy, fx + fw / 2, fy, fx, fy + fh);
-        }
-      }
       // Classic Indian Railway yellow station signboard on every 3rd gantry
       if ((k + Math.floor(dist / 14)) % 3 === 0 && zz > 6) {
         const bw = (xR - xL) * 0.42;
@@ -587,8 +519,8 @@ export class Fallback2DRenderer {
 
     // Soft distance fog wash (kept gentle so distant trains remain crisp)
     const gFog = ctx.createLinearGradient(0, hz, 0, hz + (H - hz) * 0.34);
-    gFog.addColorStop(0, `${theme.fogCss}0.38)`);
-    gFog.addColorStop(1, `${theme.fogCss}0)`);
+    gFog.addColorStop(0, `${fogCss}0.38)`);
+    gFog.addColorStop(1, `${fogCss}0)`);
     ctx.fillStyle = gFog;
     ctx.fillRect(-40, hz, W + 80, (H - hz) * 0.34);
 
@@ -611,85 +543,31 @@ export class Fallback2DRenderer {
       ctx.restore();
     }
 
-    // Theme Weather Overlay (Realistic Rain + Splash Ripples / Soft Snow / Confetti / Neon / Kites)
-    if (theme.weather === 'rain') {
+    // Theme Weather Overlay
+    if (theme.particleMode === 'rain' || theme.particleMode === 'thunder' || theme.particleMode === 'acid') {
       ctx.save();
       for (let i = 0; i < this.weatherItems.length; i++) {
         const w = this.weatherItems[i];
         const depth = 0.55 + (i % 3) * 0.35;
         const rx = ((w.x + t * (0.14 + 0.08 * depth)) % 1.15 - 0.08) * W;
         const ry = ((w.y + t * (1.25 + w.speed * depth)) % 1.12 - 0.06) * H;
-        ctx.strokeStyle = `rgba(205,236,255,${0.25 + depth * 0.25})`;
+        ctx.strokeStyle = theme.particleMode === 'acid' ? 'rgba(163,230,53,0.4)' : `rgba(205,236,255,${0.25 + depth * 0.25})`;
         ctx.lineWidth = 0.9 + depth * 0.7;
         ctx.beginPath();
         ctx.moveTo(rx, ry);
         ctx.lineTo(rx - 7 * depth, ry + 26 * depth);
         ctx.stroke();
       }
-      // Track ground splash ripples during Monsoon
-      for (let i = 0; i < 18; i++) {
-        const w = this.weatherItems[i];
-        const phase = (t * 2.1 + w.phase) % 1;
-        const sx = W * 0.2 + w.x * W * 0.6;
-        const sy = hz + (H - hz) * (0.35 + (w.y * 0.62));
-        ctx.strokeStyle = `rgba(224,242,254,${(1 - phase) * 0.45})`;
-        ctx.lineWidth = 1.2;
-        ctx.beginPath();
-        ctx.ellipse(sx, sy, 3 + phase * 16, 1 + phase * 5, 0, 0, Math.PI * 2);
-        ctx.stroke();
-      }
       ctx.restore();
-    } else if (theme.weather === 'confetti') {
-      for (const w of this.weatherItems) {
-        const cx = ((w.x + Math.sin(t * 1.4 + w.phase) * 0.04) % 1) * W;
-        const cy = ((w.y + t * w.speed * 0.25) % 1) * H;
-        ctx.save();
-        ctx.translate(cx, cy);
-        ctx.rotate(t * 3 + w.phase);
-        ctx.fillStyle = w.color;
-        ctx.globalAlpha = 0.78;
-        ctx.fillRect(-w.size * 0.5, -w.size * 0.3, w.size, w.size * 0.6);
-        ctx.restore();
-      }
-    } else if (theme.weather === 'snow') {
+    } else if (theme.particleMode === 'snow') {
       ctx.save();
       for (let i = 0; i < this.weatherItems.length; i++) {
         const w = this.weatherItems[i];
         const depth = 0.55 + (i % 3) * 0.35;
         const sx = ((w.x + Math.sin(t * (0.7 + depth * 0.35) + w.phase) * 0.05) % 1) * W;
         const sy = ((w.y + t * w.speed * 0.19 * depth) % 1) * H;
-        const sr = Math.max(2.2, w.size * 0.85 * depth);
-        const sg = ctx.createRadialGradient(sx, sy, 0.2, sx, sy, sr);
-        sg.addColorStop(0, 'rgba(255,255,255,0.95)');
-        sg.addColorStop(0.5, 'rgba(235,246,255,0.62)');
-        sg.addColorStop(1, 'rgba(255,255,255,0)');
-        ctx.fillStyle = sg;
-        this.circle(sx, sy, sr);
-      }
-      ctx.restore();
-    } else if (theme.weather === 'neon') {
-      const neonCols = ['#00f5d4', '#f72585', '#4cc9f0', '#fee440'];
-      ctx.save();
-      ctx.globalCompositeOperation = 'screen';
-      for (let i = 0; i < this.weatherItems.length; i++) {
-        const w = this.weatherItems[i];
-        const nx = ((w.x + Math.cos(t * 1.1 + w.phase) * 0.035) % 1) * W;
-        const ny = (1 - ((w.y + t * w.speed * 0.18) % 1)) * H;
-        const col = neonCols[i % neonCols.length];
-        ctx.fillStyle = col;
-        ctx.globalAlpha = 0.72;
-        this.circle(nx, ny, Math.max(1.8, w.size * 0.55));
-      }
-      ctx.restore();
-    } else {
-      // Sunset Delhi drifting kites (patang)
-      ctx.save();
-      for (let i = 0; i < 4; i++) {
-        const kx = (0.18 + i * 0.21 + Math.sin(t * 0.45 + i * 1.7) * 0.04) * W;
-        const ky = (0.1 + (i % 2) * 0.08 + Math.cos(t * 0.6 + i) * 0.025) * H;
-        const ks = 8 + (i % 2) * 3;
-        ctx.fillStyle = ['#ff9933', '#ef4444', '#facc15', '#10b981'][i];
-        this.poly(kx, ky - ks, kx + ks * 0.85, ky, kx, ky + ks, kx - ks * 0.85, ky);
+        ctx.fillStyle = 'rgba(255,255,255,0.85)';
+        this.circle(sx, sy, Math.max(2, w.size * 0.7 * depth));
       }
       ctx.restore();
     }
@@ -828,7 +706,8 @@ export class Fallback2DRenderer {
       }
       ctx.restore();
       if (f > 0.04) {
-        ctx.fillStyle = `${theme.fogCss}${f * 0.38})`;
+        const fogCss = `rgba(${(theme.fogHex >> 16) & 255},${(theme.fogHex >> 8) & 255},${theme.fogHex & 255},`;
+        ctx.fillStyle = `${fogCss}${f * 0.38})`;
         ctx.fillRect(x - w / 2, y - h, w, h);
       }
     } else if (o.t === 'low') {

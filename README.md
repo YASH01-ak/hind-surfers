@@ -104,6 +104,8 @@ hind-surfers/
 │       └── main.yml        # Automatic GitHub Actions CI/CD to GitHub Pages
 ├── public/                 # Static assets and .nojekyll
 ├── src/
+│   ├── components/
+│   │   └── Thumbnails.tsx  # Custom SVG thumbnails for characters, trains & weather
 │   ├── game/
 │   │   ├── audio.ts        # Web Audio API sound synthesizer & desi dholak beats
 │   │   ├── constants.ts    # Themes, characters, ranks, awards, upgrades & speeds

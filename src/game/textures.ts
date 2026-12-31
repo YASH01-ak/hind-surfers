@@ -3,14 +3,21 @@ import * as THREE from 'three';
 export interface ProceduralTextures {
   ballastColor: THREE.CanvasTexture;
   ballastBump: THREE.CanvasTexture;
+  ballastNormal: THREE.CanvasTexture;
   ballastRough: THREE.CanvasTexture;
   concreteColor: THREE.CanvasTexture;
   concreteBump: THREE.CanvasTexture;
+  concreteNormal: THREE.CanvasTexture;
   steelColor: THREE.CanvasTexture;
   steelRough: THREE.CanvasTexture;
+  steelNormal: THREE.CanvasTexture;
   stuccoColor: THREE.CanvasTexture;
   stuccoBump: THREE.CanvasTexture;
+  stuccoNormal: THREE.CanvasTexture;
   stuccoRough: THREE.CanvasTexture;
+  fabricColor: THREE.CanvasTexture;
+  fabricNormal: THREE.CanvasTexture;
+  fabricRough: THREE.CanvasTexture;
   lowHazardColor: THREE.CanvasTexture;
   highHazardColor: THREE.CanvasTexture;
   coinFaceColor: THREE.CanvasTexture;
@@ -22,6 +29,9 @@ export interface ProceduralTextures {
   windowGlowColor: THREE.CanvasTexture;
   snowflakeTex: THREE.CanvasTexture;
   trainSideWindows: THREE.CanvasTexture;
+  stationBoard: THREE.CanvasTexture;
+  lightBeamTex: THREE.CanvasTexture;
+  neonSignTex: THREE.CanvasTexture;
   dispose: () => void;
 }
 
@@ -60,6 +70,41 @@ function configureTexture(
   return tex;
 }
 
+/**
+ * Generates a tileable tangent-space normal map from a grayscale height canvas.
+ */
+function heightCanvasToNormalCanvas(src: HTMLCanvasElement, strength = 2.0): HTMLCanvasElement {
+  const w = src.width;
+  const h = src.height;
+  const sCtx = src.getContext('2d')!;
+  const sData = sCtx.getImageData(0, 0, w, h).data;
+  const [out, oCtx] = makeCanvas(w, h);
+  const img = oCtx.createImageData(w, h);
+  const dst = img.data;
+
+  const sample = (x: number, y: number): number => {
+    const wx = ((x % w) + w) % w;
+    const wy = ((y % h) + h) % h;
+    return sData[(wy * w + wx) * 4] / 255;
+  };
+
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const dx = (sample(x - 1, y) - sample(x + 1, y)) * strength;
+      const dy = (sample(x, y - 1) - sample(x, y + 1)) * strength;
+      const dz = 1.0;
+      const invLen = 1 / Math.sqrt(dx * dx + dy * dy + dz * dz);
+      const i = (y * w + x) * 4;
+      dst[i] = Math.round((dx * invLen * 0.5 + 0.5) * 255);
+      dst[i + 1] = Math.round((dy * invLen * 0.5 + 0.5) * 255);
+      dst[i + 2] = Math.round((dz * invLen * 0.5 + 0.5) * 255);
+      dst[i + 3] = 255;
+    }
+  }
+  oCtx.putImageData(img, 0, 0);
+  return out;
+}
+
 export function createProceduralTextures(maxAnisotropy: number): ProceduralTextures {
   const toDispose: THREE.Texture[] = [];
   const track = <T extends THREE.Texture>(t: T): T => {
@@ -67,7 +112,7 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
     return t;
   };
 
-  // 1. Railway Ballast Gravel (Albedo + Bump + Roughness)
+  // 1. Railway Ballast Gravel (Albedo + Bump + Normal + Roughness)
   const bSize = 512;
   const [bColC, bCol] = makeCanvas(bSize, bSize);
   const [bBmpC, bBmp] = makeCanvas(bSize, bSize);
@@ -118,7 +163,6 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
     drawWrapped(bRgh, `rgb(${rVal},${rVal},${rVal})`);
   }
 
-  // Subtle dark oil/soot streaks down track centers
   for (const laneU of [0.18, 0.5, 0.82]) {
     const g = bCol.createLinearGradient((laneU - 0.1) * bSize, 0, (laneU + 0.1) * bSize, 0);
     g.addColorStop(0, 'rgba(18,14,16,0)');
@@ -128,11 +172,13 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
     bCol.fillRect((laneU - 0.1) * bSize, 0, 0.2 * bSize, bSize);
   }
 
+  const bNrmC = heightCanvasToNormalCanvas(bBmpC, 2.8);
   const ballastColor = track(configureTexture(bColC, true, maxAnisotropy, 1, 14));
   const ballastBump = track(configureTexture(bBmpC, false, maxAnisotropy, 1, 14));
+  const ballastNormal = track(configureTexture(bNrmC, false, maxAnisotropy, 1, 14));
   const ballastRough = track(configureTexture(bRghC, false, maxAnisotropy, 1, 14));
 
-  // 2. Weathered Concrete (Sleepers / Platforms / Posts)
+  // 2. Weathered Concrete (Sleepers / Platforms / Tunnels / Posts)
   const cSize = 256;
   const [cColC, cCol] = makeCanvas(cSize, cSize);
   const [cBmpC, cBmp] = makeCanvas(cSize, cSize);
@@ -153,18 +199,23 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
     cBmp.fillStyle = `rgba(${bv},${bv},${bv},0.35)`;
     cBmp.fillRect(x, y, sz, sz);
   }
+  const cNrmC = heightCanvasToNormalCanvas(cBmpC, 1.9);
   const concreteColor = track(configureTexture(cColC, true, maxAnisotropy, 1, 1));
   const concreteBump = track(configureTexture(cBmpC, false, maxAnisotropy, 1, 1));
+  const concreteNormal = track(configureTexture(cNrmC, false, maxAnisotropy, 1, 1));
 
-  // 3. Brushed Steel / Rail Head
+  // 3. Brushed Steel / Rail Head (with directional normal grain)
   const sSize = 256;
   const [sColC, sCol] = makeCanvas(sSize, sSize);
   const [sRghC, sRgh] = makeCanvas(sSize, sSize);
+  const [sBmpC, sBmp] = makeCanvas(sSize, sSize);
   const rSteel = seededRand(301);
   sCol.fillStyle = '#aeb6bf';
   sCol.fillRect(0, 0, sSize, sSize);
   sRgh.fillStyle = '#555555';
   sRgh.fillRect(0, 0, sSize, sSize);
+  sBmp.fillStyle = '#808080';
+  sBmp.fillRect(0, 0, sSize, sSize);
   for (let i = 0; i < 420; i++) {
     const x = rSteel() * sSize;
     const w = 1 + rSteel() * 2;
@@ -174,11 +225,16 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
     const rv = Math.floor(42 + rSteel() * 92);
     sRgh.fillStyle = `rgba(${rv},${rv},${rv},0.45)`;
     sRgh.fillRect(x, 0, w, sSize);
+    const bv = Math.floor(95 + rSteel() * 65);
+    sBmp.fillStyle = `rgba(${bv},${bv},${bv},0.45)`;
+    sBmp.fillRect(x, 0, w, sSize);
   }
+  const sNrmC = heightCanvasToNormalCanvas(sBmpC, 1.5);
   const steelColor = track(configureTexture(sColC, true, maxAnisotropy, 1, 6));
   const steelRough = track(configureTexture(sRghC, false, maxAnisotropy, 1, 6));
+  const steelNormal = track(configureTexture(sNrmC, false, maxAnisotropy, 1, 6));
 
-  // 4. Troweled Indian Stucco / Plaster Wall
+  // 4. Architectural Stucco / Plaster Wall
   const pSize = 256;
   const [pColC, pCol] = makeCanvas(pSize, pSize);
   const [pBmpC, pBmp] = makeCanvas(pSize, pSize);
@@ -191,7 +247,6 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
   pRgh.fillStyle = '#d4d4d4';
   pRgh.fillRect(0, 0, pSize, pSize);
 
-  // Grime gradient from bottom edge upward
   const grime = pCol.createLinearGradient(0, pSize * 0.55, 0, pSize);
   grime.addColorStop(0, 'rgba(60,48,40,0)');
   grime.addColorStop(1, 'rgba(42,32,26,0.34)');
@@ -216,11 +271,40 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
     pRgh.fillStyle = `rgba(${rv},${rv},${rv},0.22)`;
     pRgh.fillRect(x, y, r, r);
   }
+  const pNrmC = heightCanvasToNormalCanvas(pBmpC, 1.8);
   const stuccoColor = track(configureTexture(pColC, true, maxAnisotropy, 1, 1));
   const stuccoBump = track(configureTexture(pBmpC, false, maxAnisotropy, 1, 1));
+  const stuccoNormal = track(configureTexture(pNrmC, false, maxAnisotropy, 1, 1));
   const stuccoRough = track(configureTexture(pRghC, false, maxAnisotropy, 1, 1));
 
-  // 5. Hazard Barrier Textures (Weathered retro-reflective paint)
+  // 5. Futuristic 2070 Techwear Fabric Weave (Character clothing PBR maps)
+  const fSize = 128;
+  const [fColC, fCol] = makeCanvas(fSize, fSize);
+  const [fBmpC, fBmp] = makeCanvas(fSize, fSize);
+  const [fRghC, fRgh] = makeCanvas(fSize, fSize);
+  fCol.fillStyle = '#e8ecf2';
+  fCol.fillRect(0, 0, fSize, fSize);
+  fBmp.fillStyle = '#808080';
+  fBmp.fillRect(0, 0, fSize, fSize);
+  fRgh.fillStyle = '#b4b4b4';
+  fRgh.fillRect(0, 0, fSize, fSize);
+  for (let y = 0; y < fSize; y += 8) {
+    for (let x = 0; x < fSize; x += 8) {
+      const alt = ((x + y) / 8) % 2 === 0;
+      fCol.fillStyle = alt ? 'rgba(255,255,255,0.22)' : 'rgba(15,23,42,0.12)';
+      fCol.fillRect(x, y, 7, 7);
+      fBmp.fillStyle = alt ? '#b8b8b8' : '#585858';
+      fBmp.fillRect(x + 1, y + 1, 6, 6);
+      fRgh.fillStyle = alt ? '#888888' : '#d8d8d8';
+      fRgh.fillRect(x, y, 7, 7);
+    }
+  }
+  const fNrmC = heightCanvasToNormalCanvas(fBmpC, 2.2);
+  const fabricColor = track(configureTexture(fColC, true, maxAnisotropy, 2, 2));
+  const fabricNormal = track(configureTexture(fNrmC, false, maxAnisotropy, 2, 2));
+  const fabricRough = track(configureTexture(fRghC, false, maxAnisotropy, 2, 2));
+
+  // 6. Hazard Barrier Textures
   const makeHazard = (a: string, b: string, diagonal: boolean): THREE.CanvasTexture => {
     const [hc, hctx] = makeCanvas(512, 128);
     hctx.fillStyle = a;
@@ -240,7 +324,6 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
       hctx.closePath();
       hctx.fill();
     }
-    // Edge wear & grime
     const r = seededRand(diagonal ? 71 : 37);
     for (let i = 0; i < 420; i++) {
       hctx.fillStyle = r() > 0.5 ? 'rgba(20,16,14,0.18)' : 'rgba(255,255,255,0.12)';
@@ -254,7 +337,7 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
   const lowHazardColor = makeHazard('#ebe5dc', '#b82a24', true);
   const highHazardColor = makeHazard('#eab308', '#141923', true);
 
-  // 6. Gold Rupee Coin Face (₹)
+  // 7. Gold Rupee Coin Face (₹)
   const [cnC, cn] = makeCanvas(256, 256);
   const cnGrad = cn.createRadialGradient(128, 128, 12, 128, 128, 128);
   cnGrad.addColorStop(0, '#fff2a6');
@@ -282,11 +365,11 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
   coinFaceColor.wrapS = THREE.ClampToEdgeWrapping;
   coinFaceColor.wrapT = THREE.ClampToEdgeWrapping;
 
-  // 7. Radial Contact AO Shadow
+  // 8. Radial Contact AO Shadow
   const [shC, sh] = makeCanvas(128, 128);
   const sg = sh.createRadialGradient(64, 64, 6, 64, 64, 64);
-  sg.addColorStop(0, 'rgba(0,0,0,0.72)');
-  sg.addColorStop(0.55, 'rgba(0,0,0,0.32)');
+  sg.addColorStop(0, 'rgba(0,0,0,0.78)');
+  sg.addColorStop(0.55, 'rgba(0,0,0,0.34)');
   sg.addColorStop(1, 'rgba(0,0,0,0)');
   sh.fillStyle = sg;
   sh.fillRect(0, 0, 128, 128);
@@ -294,20 +377,19 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
   contactShadow.wrapS = THREE.ClampToEdgeWrapping;
   contactShadow.wrapT = THREE.ClampToEdgeWrapping;
 
-  // 8. Golden-Hour Sunset Sky Equirectangular Map
+  // 9. Equirectangular Sunset Sky Map
   const [skyC, sky] = makeCanvas(512, 256);
   const skyG = sky.createLinearGradient(0, 0, 0, 256);
-  skyG.addColorStop(0.0, '#141732');   // Cool deep zenith
-  skyG.addColorStop(0.24, '#362752');  // Muted twilight violet
-  skyG.addColorStop(0.41, '#8c3f4d');  // Warm rose-crimson
-  skyG.addColorStop(0.50, '#e39058');  // Horizon scatter (matches FogExp2)
-  skyG.addColorStop(0.56, '#f4ba78');  // Golden band
-  skyG.addColorStop(0.68, '#5a3a35');  // Ground warm bounce
-  skyG.addColorStop(1.0, '#1b141a');   // Lower ground
+  skyG.addColorStop(0.0, '#141732');
+  skyG.addColorStop(0.24, '#362752');
+  skyG.addColorStop(0.41, '#8c3f4d');
+  skyG.addColorStop(0.50, '#e39058');
+  skyG.addColorStop(0.56, '#f4ba78');
+  skyG.addColorStop(0.68, '#5a3a35');
+  skyG.addColorStop(1.0, '#1b141a');
   sky.fillStyle = skyG;
   sky.fillRect(0, 0, 512, 256);
 
-  // Subtle painted stratus cloud wisps across upper hemisphere
   const rSky = seededRand(505);
   for (let i = 0; i < 28; i++) {
     const cx = rSky() * 512;
@@ -328,12 +410,11 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
   skyEquirect.mapping = THREE.EquirectangularReflectionMapping;
   skyEquirect.needsUpdate = true;
 
-  // 9. Train Livery Nameplate Textures
+  // 10. Train Livery Nameplate Textures
   const makeLivery = (base: string, stripe: string, text: string, textCol: string): THREE.CanvasTexture => {
     const [lc, lctx] = makeCanvas(512, 256);
     lctx.fillStyle = base;
     lctx.fillRect(0, 0, 512, 256);
-    // Panel seam lines
     lctx.strokeStyle = 'rgba(0,0,0,0.14)';
     lctx.lineWidth = 3;
     lctx.strokeRect(18, 12, 476, 232);
@@ -341,18 +422,15 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
     lctx.moveTo(256, 12);
     lctx.lineTo(256, 244);
     lctx.stroke();
-    // Accent livery stripe
     lctx.fillStyle = stripe;
     lctx.fillRect(0, 148, 512, 44);
     lctx.fillStyle = 'rgba(255,255,255,0.22)';
     lctx.fillRect(0, 148, 512, 6);
-    // Subtle weathering at lower edge
     const wg = lctx.createLinearGradient(0, 196, 0, 256);
     wg.addColorStop(0, 'rgba(0,0,0,0)');
     wg.addColorStop(1, 'rgba(0,0,0,0.28)');
     lctx.fillStyle = wg;
     lctx.fillRect(0, 196, 512, 60);
-    // Crisp nameplate text
     lctx.fillStyle = textCol;
     lctx.font = 'bold 42px "Titan One", sans-serif';
     lctx.textAlign = 'center';
@@ -364,7 +442,7 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
   const rajdhaniRedLivery = makeLivery('#922c28', '#ea8929', 'INDIAN RAILWAYS', '#f7efe3');
   const rajdhaniBlueLivery = makeLivery('#1c4e8a', '#ea8929', 'RAJDHANI EXP', '#f7efe3');
 
-  // 10. Warm Building Window Grid Texture
+  // 11. Warm Building Window Grid Texture
   const [wc, wctx] = makeCanvas(256, 256);
   wctx.fillStyle = '#181421';
   wctx.fillRect(0, 0, 256, 256);
@@ -386,7 +464,7 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
   windowGlowColor.wrapS = THREE.ClampToEdgeWrapping;
   windowGlowColor.wrapT = THREE.ClampToEdgeWrapping;
 
-  // 11. Soft Feathered Snowflake Sprite Texture
+  // 12. Soft Feathered Particle Sprite Texture
   const [sfC, sfCtx] = makeCanvas(64, 64);
   const sfGrad = sfCtx.createRadialGradient(32, 32, 2, 32, 32, 30);
   sfGrad.addColorStop(0, 'rgba(255,255,255,1)');
@@ -399,19 +477,20 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
   snowflakeTex.colorSpace = THREE.SRGBColorSpace;
   snowflakeTex.needsUpdate = true;
 
-  // 12. Train Side Passenger Windows Strip (lit + tinted glass bays with mullions)
+  // 13. Rich Train Side Passenger Windows (with interior ceiling light strips, seats & passenger silhouettes!)
   const [twC, twCtx] = makeCanvas(512, 128);
-  twCtx.fillStyle = '#0d1524';
+  twCtx.fillStyle = '#0c1220';
   twCtx.fillRect(0, 0, 512, 128);
   const rTw = seededRand(719);
   for (let i = 0; i < 6; i++) {
     const wx = 14 + i * 82;
-    const isLit = rTw() > 0.32;
+    const isLit = rTw() > 0.22;
     const paneG = twCtx.createLinearGradient(wx, 18, wx, 110);
     if (isLit) {
-      paneG.addColorStop(0, '#fff3c4');
-      paneG.addColorStop(0.55, '#f6be60');
-      paneG.addColorStop(1, '#7c5328');
+      paneG.addColorStop(0, '#fff7d6');
+      paneG.addColorStop(0.28, '#f8cc7c');
+      paneG.addColorStop(0.68, '#7c5328');
+      paneG.addColorStop(1, '#261b18');
     } else {
       paneG.addColorStop(0, '#273a55');
       paneG.addColorStop(0.5, '#121d2e');
@@ -419,8 +498,31 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
     }
     twCtx.fillStyle = paneG;
     twCtx.fillRect(wx, 18, 66, 92);
-    // Diagonal reflection streak
-    twCtx.fillStyle = 'rgba(255,255,255,0.16)';
+
+    // Interior ceiling LED bar
+    if (isLit) {
+      twCtx.fillStyle = 'rgba(255,255,255,0.85)';
+      twCtx.fillRect(wx + 10, 22, 46, 5);
+      // Seat headrest + subtle passenger silhouette
+      twCtx.fillStyle = 'rgba(24, 24, 38, 0.72)';
+      twCtx.fillRect(wx + 10, 74, 16, 36);
+      twCtx.fillRect(wx + 40, 74, 16, 36);
+      if (rTw() > 0.35) {
+        twCtx.beginPath();
+        twCtx.arc(wx + 18, 60, 8.5, 0, Math.PI * 2);
+        twCtx.fill();
+        twCtx.fillRect(wx + 8, 68, 20, 42);
+      }
+      if (rTw() > 0.5) {
+        twCtx.beginPath();
+        twCtx.arc(wx + 48, 62, 8, 0, Math.PI * 2);
+        twCtx.fill();
+        twCtx.fillRect(wx + 38, 70, 20, 40);
+      }
+    }
+
+    // Crisp diagonal glass reflection streak
+    twCtx.fillStyle = 'rgba(255,255,255,0.19)';
     twCtx.beginPath();
     twCtx.moveTo(wx + 8, 18);
     twCtx.lineTo(wx + 24, 18);
@@ -428,24 +530,85 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
     twCtx.lineTo(wx, 110);
     twCtx.closePath();
     twCtx.fill();
-    // Window frame border
+
     twCtx.strokeStyle = '#334155';
     twCtx.lineWidth = 4;
     twCtx.strokeRect(wx, 18, 66, 92);
   }
   const trainSideWindows = track(configureTexture(twC, true, maxAnisotropy, 3, 1));
 
+  // 14. Digital LED Station Arrival Board Texture
+  const [sbC, sbCtx] = makeCanvas(512, 128);
+  sbCtx.fillStyle = '#090d16';
+  sbCtx.fillRect(0, 0, 512, 128);
+  sbCtx.strokeStyle = '#334155';
+  sbCtx.lineWidth = 8;
+  sbCtx.strokeRect(4, 4, 504, 120);
+  sbCtx.fillStyle = '#38bdf8';
+  sbCtx.font = 'bold 34px "Titan One", system-ui, sans-serif';
+  sbCtx.textAlign = 'center';
+  sbCtx.fillText('NEXT: EXPRESS 02 MIN', 256, 52);
+  sbCtx.fillStyle = '#facc15';
+  sbCtx.font = 'bold 26px system-ui, sans-serif';
+  sbCtx.fillText('PF 1 • ON TIME • STAND BACK', 256, 98);
+  const stationBoard = track(configureTexture(sbC, true, maxAnisotropy, 1, 1));
+  stationBoard.wrapS = THREE.ClampToEdgeWrapping;
+  stationBoard.wrapT = THREE.ClampToEdgeWrapping;
+
+  // Volumetric headlight / flashlight beam fade texture (zero shader overhead)
+  const [lbC, lbCtx] = makeCanvas(128, 128);
+  const lbGrad = lbCtx.createLinearGradient(0, 0, 0, 128);
+  lbGrad.addColorStop(0, 'rgba(255,255,255,0.92)');
+  lbGrad.addColorStop(0.28, 'rgba(255,250,235,0.42)');
+  lbGrad.addColorStop(0.75, 'rgba(220,240,255,0.08)');
+  lbGrad.addColorStop(1, 'rgba(255,255,255,0.0)');
+  lbCtx.fillStyle = lbGrad;
+  lbCtx.fillRect(0, 0, 128, 128);
+  const lightBeamTex = track(configureTexture(lbC, true, 1, 1, 1));
+  lightBeamTex.wrapS = THREE.ClampToEdgeWrapping;
+  lightBeamTex.wrapT = THREE.ClampToEdgeWrapping;
+
+  // Futuristic 2070 skyline neon billboard texture
+  const [nsC, nsCtx] = makeCanvas(256, 96);
+  nsCtx.fillStyle = '#050816';
+  nsCtx.fillRect(0, 0, 256, 96);
+  nsCtx.strokeStyle = '#00f5d4';
+  nsCtx.lineWidth = 4;
+  nsCtx.strokeRect(4, 4, 248, 88);
+  const nGrad = nsCtx.createLinearGradient(0, 0, 256, 0);
+  nGrad.addColorStop(0, '#00f5d4');
+  nGrad.addColorStop(0.5, '#38bdf8');
+  nGrad.addColorStop(1, '#f72585');
+  nsCtx.fillStyle = nGrad;
+  nsCtx.fillRect(14, 16, 228, 10);
+  nsCtx.font = 'bold 34px "Titan One", system-ui, sans-serif';
+  nsCtx.textAlign = 'center';
+  nsCtx.fillStyle = '#f8fafc';
+  nsCtx.fillText('METRO 2070', 128, 62);
+  nsCtx.fillStyle = '#f72585';
+  nsCtx.fillRect(42, 74, 172, 6);
+  const neonSignTex = track(configureTexture(nsC, true, maxAnisotropy, 1, 1));
+  neonSignTex.wrapS = THREE.ClampToEdgeWrapping;
+  neonSignTex.wrapT = THREE.ClampToEdgeWrapping;
+
   return {
     ballastColor,
     ballastBump,
+    ballastNormal,
     ballastRough,
     concreteColor,
     concreteBump,
+    concreteNormal,
     steelColor,
     steelRough,
+    steelNormal,
     stuccoColor,
     stuccoBump,
+    stuccoNormal,
     stuccoRough,
+    fabricColor,
+    fabricNormal,
+    fabricRough,
     lowHazardColor,
     highHazardColor,
     coinFaceColor,
@@ -457,6 +620,9 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
     windowGlowColor,
     snowflakeTex,
     trainSideWindows,
+    stationBoard,
+    lightBeamTex,
+    neonSignTex,
     dispose: () => {
       toDispose.forEach((t) => t.dispose());
     }

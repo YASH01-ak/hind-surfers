@@ -1,9 +1,68 @@
 import React, { useEffect, useRef, useState, useCallback } from 'react';
+import {
+  CloudRain,
+  Coins,
+  Crown,
+  Pause,
+  Play,
+  Settings,
+  ShoppingBag,
+  Sparkles,
+  Target,
+  TrainFront,
+  Trophy,
+  Users,
+  X
+} from 'lucide-react';
 import { GameRenderer } from './game/renderer';
 import { GameEngine } from './game/engine';
 import { sounds } from './game/audio';
-import { CHARACTERS, DIFFICULTIES, RANKS, THEME_LIST } from './game/constants';
-import { Award, Character, Difficulty, Mission, PowerupState, RunStats, ThemeId, Upgrade } from './game/types';
+import {
+  CHARACTERS,
+  DIFFICULTIES,
+  RANKS,
+  TRAINS,
+  TRAIN_BRANDING,
+  WEATHER_LIST,
+  WEATHERS
+} from './game/constants';
+import {
+  Award,
+  Character,
+  Difficulty,
+  Mission,
+  PowerupState,
+  RunStats,
+  TrainId,
+  Upgrade,
+  WeatherId
+} from './game/types';
+import { CharacterThumb, TrainLogo, TrainThumb, WeatherThumb } from './components/Thumbnails';
+
+type DrawerTab = 'characters' | 'trains' | 'weather' | null;
+
+const formatCoins = (n: number) => n.toLocaleString('en-US');
+
+const StatBar: React.FC<{ label: string; value: number; color: string }> = ({
+  label,
+  value,
+  color
+}) => (
+  <div className="flex items-center gap-1.5">
+    <span className="text-[9px] font-bold tracking-wider text-slate-400 w-7 shrink-0">
+      {label}
+    </span>
+    <div className="flex-1 h-1.5 rounded-full bg-slate-800/90 overflow-hidden">
+      <div
+        className="h-full rounded-full transition-all duration-300"
+        style={{ width: `${Math.min(100, value * 10)}%`, backgroundColor: color }}
+      />
+    </div>
+    <span className="text-[9px] font-bold text-slate-300 w-4 text-right tabular-nums">
+      {value}
+    </span>
+  </div>
+);
 
 export default function App() {
   const mountRef = useRef<HTMLDivElement | null>(null);
@@ -15,6 +74,7 @@ export default function App() {
   const [score, setScore] = useState(0);
   const [coins, setCoins] = useState(0);
   const [distMeters, setDistMeters] = useState(0);
+  const [level, setLevel] = useState(1);
   const [combo, setCombo] = useState(1);
   const [comboRatio, setComboRatio] = useState(0);
   const [highScore, setHighScore] = useState(0);
@@ -31,7 +91,8 @@ export default function App() {
     hoverboard: false
   });
 
-  const [selectedTheme, setSelectedTheme] = useState<ThemeId>('delhi');
+  const [selectedWeather, setSelectedWeather] = useState<WeatherId>('sunny_day');
+  const [selectedTrainId, setSelectedTrainId] = useState<TrainId>('bullet_train');
   const [selectedCharacter, setSelectedCharacter] = useState<Character>(CHARACTERS[0]);
   const [selectedDifficulty, setSelectedDifficulty] = useState<Difficulty>(DIFFICULTIES.normal);
   const [upgrades, setUpgrades] = useState<Upgrade[]>([]);
@@ -40,6 +101,10 @@ export default function App() {
   const [awardPoints, setAwardPoints] = useState(0);
   const [banner, setBanner] = useState<{ text: string; color: string; id: number } | null>(null);
   const bannerTimerRef = useRef<number | null>(null);
+  const [charVersion, setCharVersion] = useState(0);
+
+  // Categorized Lobby Drawer (only one open at a time)
+  const [activeDrawer, setActiveDrawer] = useState<DrawerTab>(null);
 
   // Modals
   const [showShop, setShowShop] = useState(false);
@@ -49,6 +114,16 @@ export default function App() {
   const [soundEnabled, setSoundEnabled] = useState(true);
   const [musicEnabled, setMusicEnabled] = useState(true);
   const [touchControlsEnabled, setTouchControlsEnabled] = useState(false);
+  const [autoDayNight, setAutoDayNight] = useState(true);
+  const [trainSpawnMode, setTrainSpawnMode] = useState<'favorite' | 'mix'>('favorite');
+  const [qualityMode, setQualityMode] = useState<'ultra' | 'smooth'>('ultra');
+
+  // Selection phase rule: NEVER spawn or show train models in the main gameplay area during selection.
+  useEffect(() => {
+    const engine = engineRef.current;
+    if (!engine) return;
+    engine.setShowcaseTrain(null);
+  }, [activeDrawer, selectedTrainId, gameState]);
 
   // Initialize Engine
   useEffect(() => {
@@ -72,6 +147,7 @@ export default function App() {
         setScore(curScore);
         setCoins(curCoins);
         setDistMeters(curDist);
+        setLevel(engine.level);
         setCombo(curCombo);
         setComboRatio(curComboRatio);
       },
@@ -97,7 +173,9 @@ export default function App() {
     engineRef.current = engine;
     setHighScore(engine.highScore);
     setTotalRupees(engine.totalRupees);
-    setSelectedTheme(engine.themeId);
+    setSelectedWeather(engine.weatherId);
+    setSelectedTrainId(engine.selectedTrainId);
+    setTrainSpawnMode(engine.trainSpawnMode);
     setSelectedCharacter(engine.character);
     setSelectedDifficulty(engine.difficulty);
     setUpgrades([...engine.upgrades]);
@@ -109,12 +187,13 @@ export default function App() {
     const fxCtx = fxCanvas ? fxCanvas.getContext('2d') : null;
     const resizeFx = () => {
       if (!fxCanvas) return;
-      const dpr = Math.min(window.devicePixelRatio || 1, 2);
-      fxCanvas.width = window.innerWidth * dpr;
-      fxCanvas.height = window.innerHeight * dpr;
-      if (fxCtx) fxCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      // Keep soft 2D streaks/text at 1x DPR for butter-smooth Chrome compositing
+      fxCanvas.width = window.innerWidth;
+      fxCanvas.height = window.innerHeight;
+      if (fxCtx) fxCtx.setTransform(1, 0, 0, 1, 0, 0);
     };
     resizeFx();
+    let fxHadContent = false;
 
     const handleResize = () => {
       renderer.resize();
@@ -122,7 +201,7 @@ export default function App() {
     };
     window.addEventListener('resize', handleResize);
 
-    // Game Animation Loop (paced with afterDraw on software WebGL per Three.js guidelines)
+    // Game Animation Loop (paced with afterDraw on software WebGL)
     let frameId = 0;
     let disposed = false;
     let lastTime = performance.now();
@@ -141,15 +220,24 @@ export default function App() {
       engine.draw(dt);
 
       if (fxCtx && fxCanvas) {
-        const vw = window.innerWidth;
-        const vh = window.innerHeight;
-        fxCtx.clearRect(0, 0, vw, vh);
-
-        // Edge speed streaks during fast runs or Jetpack flight
+        let boost = 0;
         if (engine.state === 'play') {
           const speedSpan = Math.max(1, engine.difficulty.speedMax - engine.difficulty.speedBase);
-          const sRatio = Math.max(0, Math.min(1, (engine.speed - engine.difficulty.speedBase) / speedSpan));
-          const boost = engine.activePowerups.jetpack > 0 ? 0.65 : Math.max(0, sRatio - 0.35);
+          const sRatio = Math.max(
+            0,
+            Math.min(1, (engine.speed - engine.difficulty.speedBase) / speedSpan)
+          );
+          boost = engine.activePowerups.jetpack > 0 ? 0.65 : Math.max(0, sRatio - 0.35);
+        }
+        const hasParticles = engine.particles.particles.length > 0;
+        const hasFlash = engine.flashAlpha > 0.01;
+        const needsDraw = boost > 0.02 || hasParticles || hasFlash;
+
+        if (needsDraw || fxHadContent) {
+          const vw = window.innerWidth;
+          const vh = window.innerHeight;
+          fxCtx.clearRect(0, 0, vw, vh);
+
           if (boost > 0.02) {
             fxCtx.save();
             fxCtx.strokeStyle =
@@ -171,18 +259,20 @@ export default function App() {
             }
             fxCtx.restore();
           }
-        }
 
-        // Screen flash pulse for Near-Miss, Milestones, Shield Break & Crash
-        if (engine.flashAlpha > 0.01) {
-          fxCtx.save();
-          fxCtx.globalAlpha = Math.min(0.45, engine.flashAlpha);
-          fxCtx.fillStyle = engine.flashColor;
-          fxCtx.fillRect(0, 0, vw, vh);
-          fxCtx.restore();
-        }
+          if (hasFlash) {
+            fxCtx.save();
+            fxCtx.globalAlpha = Math.min(0.45, engine.flashAlpha);
+            fxCtx.fillStyle = engine.flashColor;
+            fxCtx.fillRect(0, 0, vw, vh);
+            fxCtx.restore();
+          }
 
-        engine.particles.draw(fxCtx);
+          if (hasParticles) {
+            engine.particles.draw(fxCtx);
+          }
+          fxHadContent = needsDraw;
+        }
       }
 
       if (renderer.isSoftwareGl) {
@@ -201,104 +291,16 @@ export default function App() {
       if (bannerTimerRef.current) clearTimeout(bannerTimerRef.current);
       window.removeEventListener('resize', handleResize);
       sounds.stopBackgroundMusic();
+      sounds.stopWeatherAmbience();
       renderer.dispose();
     };
   }, []);
-
-  // Keyboard Navigation
-  useEffect(() => {
-    const handleKeyDown = (e: KeyboardEvent) => {
-      const engine = engineRef.current;
-      if (!engine) return;
-
-      const k = e.key;
-
-      if (engine.state !== 'play') {
-        if (k === 'Enter' || k === ' ') {
-          if (!showShop && !showSettings && !showMissions && !showAwards) {
-            e.preventDefault();
-            startGame();
-          }
-        }
-        return;
-      }
-
-      if (k === 'ArrowLeft' || k === 'a' || k === 'A') {
-        engine.moveLane(-1);
-      } else if (k === 'ArrowRight' || k === 'd' || k === 'D') {
-        engine.moveLane(1);
-      } else if (k === 'ArrowUp' || k === 'w' || k === 'W' || k === ' ') {
-        e.preventDefault();
-        engine.jump();
-      } else if (k === 'ArrowDown' || k === 's' || k === 'S') {
-        e.preventDefault();
-        engine.slide();
-      } else if (k === 'h' || k === 'H') {
-        engine.activateHoverboard();
-      } else if (k === 'Escape' || k === 'p' || k === 'P') {
-        togglePause();
-      }
-    };
-
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [showShop, showSettings, showMissions, showAwards]);
-
-  // Touch & Swipe Controls
-  const touchStartRef = useRef<{ x: number; y: number; time: number }>({ x: 0, y: 0, time: 0 });
-
-  const handlePointerDown = (e: React.PointerEvent) => {
-    sounds.init();
-    const now = performance.now();
-    const prevTime = touchStartRef.current.time;
-    const interval = now - prevTime;
-
-    touchStartRef.current = {
-      x: e.clientX,
-      y: e.clientY,
-      time: now
-    };
-
-    // Double tap triggers hoverboard
-    if (interval > 40 && interval < 320) {
-      if (engineRef.current && engineRef.current.state === 'play') {
-        engineRef.current.activateHoverboard();
-      }
-    }
-  };
-
-  const handlePointerMove = (e: React.PointerEvent) => {
-    const engine = engineRef.current;
-    if (!engine || engine.state !== 'play') return;
-    if (!touchStartRef.current.time) return;
-
-    const dx = e.clientX - touchStartRef.current.x;
-    const dy = e.clientY - touchStartRef.current.y;
-    const absX = Math.abs(dx);
-    const absY = Math.abs(dy);
-
-    if (Math.max(absX, absY) > 28) {
-      touchStartRef.current.time = 0; // consume gesture
-      if (absX > absY) {
-        engine.moveLane(dx > 0 ? 1 : -1);
-      } else {
-        if (dy < 0) {
-          engine.jump();
-        } else {
-          engine.slide();
-        }
-      }
-    }
-  };
-
-  const handlePointerUp = () => {
-    touchStartRef.current.time = 0;
-  };
 
   // Actions
   const startGame = useCallback(() => {
     const engine = engineRef.current;
     if (!engine) return;
+    setActiveDrawer(null);
     setShowShop(false);
     setShowMissions(false);
     setShowAwards(false);
@@ -306,9 +308,11 @@ export default function App() {
     setIsNewBest(false);
     setLastStats(null);
     setDistMeters(0);
+    setLevel(1);
     setCombo(1);
     setComboRatio(0);
     engine.start();
+    sounds.setWeatherAmbience(WEATHERS[engine.weatherId].ambience);
     setGameState('play');
     setScore(0);
     setCoins(0);
@@ -337,17 +341,110 @@ export default function App() {
     setTotalRupees(engine.totalRupees);
   }, []);
 
-  const handleSelectTheme = (themeId: ThemeId) => {
+  // Keyboard Navigation
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      const engine = engineRef.current;
+      if (!engine) return;
+      const k = e.key;
+
+      if (engine.state !== 'play') {
+        if (k === 'Escape') {
+          setActiveDrawer(null);
+          setShowShop(false);
+          setShowMissions(false);
+          setShowAwards(false);
+          setShowSettings(false);
+        } else if (k === 'Enter' || k === ' ') {
+          if (!showShop && !showSettings && !showMissions && !showAwards && !activeDrawer) {
+            e.preventDefault();
+            startGame();
+          }
+        }
+        return;
+      }
+
+      if (k === 'ArrowLeft' || k === 'a' || k === 'A') {
+        engine.moveLane(-1);
+      } else if (k === 'ArrowRight' || k === 'd' || k === 'D') {
+        engine.moveLane(1);
+      } else if (k === 'ArrowUp' || k === 'w' || k === 'W' || k === ' ') {
+        e.preventDefault();
+        engine.jump();
+      } else if (k === 'ArrowDown' || k === 's' || k === 'S') {
+        e.preventDefault();
+        engine.slide();
+      } else if (k === 'h' || k === 'H') {
+        engine.activateHoverboard();
+      } else if (k === 'Escape' || k === 'p' || k === 'P') {
+        togglePause();
+      }
+    };
+
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [showShop, showSettings, showMissions, showAwards, activeDrawer, startGame, togglePause]);
+
+  // Touch & Swipe Controls
+  const touchStartRef = useRef<{ x: number; y: number; time: number }>({ x: 0, y: 0, time: 0 });
+
+  const handlePointerDown = (e: React.PointerEvent) => {
+    sounds.init();
+    const now = performance.now();
+    const prevTime = touchStartRef.current.time;
+    const interval = now - prevTime;
+    touchStartRef.current = { x: e.clientX, y: e.clientY, time: now };
+
+    if (interval > 40 && interval < 320 && engineRef.current?.state === 'play') {
+      engineRef.current.activateHoverboard();
+    }
+  };
+
+  const handlePointerMove = (e: React.PointerEvent) => {
+    const engine = engineRef.current;
+    if (!engine || engine.state !== 'play' || !touchStartRef.current.time) return;
+
+    const dx = e.clientX - touchStartRef.current.x;
+    const dy = e.clientY - touchStartRef.current.y;
+    if (Math.max(Math.abs(dx), Math.abs(dy)) > 28) {
+      touchStartRef.current.time = 0;
+      if (Math.abs(dx) > Math.abs(dy)) {
+        engine.moveLane(dx > 0 ? 1 : -1);
+      } else {
+        if (dy < 0) engine.jump();
+        else engine.slide();
+      }
+    }
+  };
+
+  const handlePointerUp = () => {
+    touchStartRef.current.time = 0;
+  };
+
+  const handleSelectWeather = (weatherId: WeatherId) => {
     const engine = engineRef.current;
     if (!engine) return;
-    engine.setTheme(themeId);
-    setSelectedTheme(themeId);
+    sounds.init();
+    engine.setWeather(weatherId);
+    setSelectedWeather(weatherId);
+    sounds.setWeatherAmbience(WEATHERS[weatherId].ambience);
+    sounds.playLaneSwitch();
+  };
+
+  const handleSelectTrain = (trainId: TrainId) => {
+    const engine = engineRef.current;
+    if (!engine) return;
+    sounds.init();
+    engine.setSelectedTrain(trainId);
+    engine.setShowcaseTrain(null);
+    setSelectedTrainId(trainId);
     sounds.playLaneSwitch();
   };
 
   const handleSelectCharacter = (char: Character) => {
     const engine = engineRef.current;
     if (!engine) return;
+    sounds.init();
     if (!char.unlocked && engine.totalRupees < char.cost) {
       sounds.playCrash();
       return;
@@ -357,6 +454,7 @@ export default function App() {
       engine.totalRupees -= char.cost;
       char.unlocked = true;
       setTotalRupees(engine.totalRupees);
+      setCharVersion((v) => v + 1);
       sounds.playPowerup();
     }
 
@@ -376,21 +474,16 @@ export default function App() {
   const handleBuyUpgrade = (upg: Upgrade) => {
     const engine = engineRef.current;
     if (!engine) return;
-
     const cost =
       upg.id === 'hoverboard_item'
-        ? upg.cost || 50
+        ? upg.cost || 150
         : Math.round(upg.baseCost * Math.pow(upg.costMultiplier, upg.level - 1));
-
     const isMax = upg.id !== 'hoverboard_item' && upg.level >= upg.maxLevel;
 
     if (engine.totalRupees >= cost && !isMax) {
       engine.totalRupees -= cost;
-      if (upg.id === 'hoverboard_item') {
-        upg.count = (upg.count || 0) + 1;
-      } else {
-        upg.level += 1;
-      }
+      if (upg.id === 'hoverboard_item') upg.count = (upg.count || 0) + 1;
+      else upg.level += 1;
       engine.saveData();
       sounds.playPowerup();
       setTotalRupees(engine.totalRupees);
@@ -398,6 +491,12 @@ export default function App() {
     } else {
       sounds.playCrash();
     }
+  };
+
+  const toggleDrawer = (tab: Exclude<DrawerTab, null>) => {
+    sounds.init();
+    setActiveDrawer((prev) => (prev === tab ? null : tab));
+    sounds.playLaneSwitch();
   };
 
   const currentRankIndex = Math.max(
@@ -410,6 +509,10 @@ export default function App() {
     ? Math.min(100, Math.round(((awardPoints - currentRank.min) / (nextRank.min - currentRank.min)) * 100))
     : 100;
 
+  const anyModalOpen = showShop || showMissions || showAwards || showSettings;
+  const activeWeather = WEATHERS[selectedWeather];
+  const activeTrain = TRAINS.find((t) => t.id === selectedTrainId) || TRAINS[0];
+
   return (
     <div
       className="relative w-screen h-screen overflow-hidden select-none touch-none bg-slate-950 font-['Baloo_2'] text-white"
@@ -417,50 +520,52 @@ export default function App() {
       onPointerMove={handlePointerMove}
       onPointerUp={handlePointerUp}
     >
-      {/* 3D WebGL Mount Container (auto-falls back to 2D on older GPUs) + floating text overlay */}
+      {/* Live 3D WebGL Canvas Mount + 2D FX Overlay */}
       <div ref={mountRef} className="absolute inset-0 w-full h-full" />
       <canvas ref={fxCanvasRef} className="absolute inset-0 w-full h-full block pointer-events-none" />
 
-      {/* Flagship Arcade HUD (Active during play & pause) */}
+      {/* Active Gameplay HUD */}
       {gameState !== 'ready' && (
         <div className="absolute inset-0 pointer-events-none flex flex-col justify-between p-4 sm:p-6 z-10">
-          {/* Top Badges */}
           <div className="flex items-start justify-between pointer-events-auto gap-2">
             <div className="flex flex-col gap-2">
               <div className="flex items-center gap-2 sm:gap-3 flex-wrap">
-                {/* Score */}
-                <div className="flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-slate-950/85 border-2 border-yellow-400/80 shadow-lg">
-                  <span className="text-lg">⚡</span>
-                  <span className="font-titan text-lg sm:text-xl text-yellow-300 tracking-wider">
-                    {score}
+                <div className="flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-slate-950/88 border-2 border-yellow-400/80 shadow-lg">
+                  <Sparkles className="w-4 h-4 text-yellow-300" />
+                  <span className="font-titan text-lg sm:text-xl text-yellow-300 tracking-wider tabular-nums">
+                    {formatCoins(score)}
                   </span>
                 </div>
 
-                {/* Distance */}
-                <div className="flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-slate-950/80 border border-sky-400/60 shadow-lg">
-                  <span className="text-xs font-bold text-sky-300 uppercase">Dist</span>
-                  <span className="font-titan text-base sm:text-lg text-white">
+                <div className="flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-slate-950/85 border border-sky-400/60 shadow-lg">
+                  <span className="text-[11px] font-bold text-sky-300 uppercase">Dist</span>
+                  <span className="font-titan text-base sm:text-lg text-white tabular-nums">
                     {distMeters}m
                   </span>
                 </div>
 
-                {/* Rupee Coins */}
-                <div className="flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-slate-950/85 border-2 border-amber-500/80 shadow-lg">
-                  <span className="text-lg font-black text-amber-400">₹</span>
-                  <span className="font-titan text-lg sm:text-xl text-amber-300 tracking-wider">
-                    {coins}
+                <div className="flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-slate-950/88 border border-cyan-400/70 shadow-lg">
+                  <span className="text-[11px] font-bold text-cyan-300 uppercase">LVL</span>
+                  <span className="font-titan text-base sm:text-lg text-cyan-100 tabular-nums">
+                    {level}
+                  </span>
+                </div>
+
+                <div className="flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-slate-950/88 border-2 border-amber-500/80 shadow-lg">
+                  <Coins className="w-4 h-4 text-amber-400" />
+                  <span className="font-titan text-lg sm:text-xl text-amber-300 tracking-wider tabular-nums">
+                    {formatCoins(coins)}
                   </span>
                 </div>
               </div>
 
-              {/* Active Combo Streak Bar */}
               {combo > 1 && (
                 <div
                   key={combo}
-                  className="combo-badge-pop inline-flex items-center gap-2 self-start px-3 py-1 rounded-full bg-amber-950/90 border border-yellow-300/80 shadow-lg"
+                  className="combo-badge-pop inline-flex items-center gap-2 self-start px-3 py-1 rounded-full bg-amber-950/92 border border-yellow-300/80 shadow-lg"
                 >
                   <span className="font-titan text-xs text-yellow-300 tracking-wider">
-                    🔥 CLOSE CALL x{combo}
+                    CLOSE CALL x{combo}
                   </span>
                   <div className="w-16 h-1.5 bg-slate-900 rounded-full overflow-hidden">
                     <div
@@ -473,47 +578,41 @@ export default function App() {
             </div>
 
             <div className="flex items-center gap-2 sm:gap-3">
-              {/* Clickable Hoverboard Quick Trigger Chip */}
               {gameState === 'play' && !activePowerups.hoverboard && (
                 <button
                   onClick={() => {
                     engineRef.current?.activateHoverboard();
                     if (engineRef.current) setUpgrades([...engineRef.current.upgrades]);
                   }}
-                  className="flex items-center gap-1 px-2.5 py-1 rounded-full bg-emerald-950/90 border border-emerald-400/80 text-xs font-titan text-emerald-200 active:scale-95 shadow-md"
+                  className="flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-emerald-950/92 border border-emerald-400/80 text-xs font-titan text-emerald-200 active:scale-95 shadow-md"
                   title="Activate Hoverboard (H / Double Tap)"
                 >
                   <span>🛹</span>
-                  <span>
-                    {upgrades.find((u) => u.id === 'hoverboard_item')?.count || 0}
-                  </span>
+                  <span>{upgrades.find((u) => u.id === 'hoverboard_item')?.count || 0}</span>
                 </button>
               )}
 
-              {/* Multiplier Badge */}
               <div className="px-3 py-1 rounded-full bg-gradient-to-r from-red-600 to-amber-500 border border-yellow-200 font-titan text-sm text-yellow-100 shadow-md">
-                {activePowerups.multiplier > 0 ? '4X' : '2X'}
+                {activePowerups.multiplier > 0 ? '4X' : selectedCharacter.isSupreme ? '3X' : '2X'}
               </div>
 
-              {/* Pause Button */}
               {gameState === 'play' && (
                 <button
                   onClick={togglePause}
-                  className="w-10 h-10 rounded-full bg-slate-950/85 border-2 border-slate-500 flex items-center justify-center text-lg active:scale-95 shadow-md transition-transform"
+                  className="w-10 h-10 rounded-full bg-slate-950/88 border-2 border-slate-500 flex items-center justify-center active:scale-95 shadow-md transition-transform"
                   title="Pause (Esc / P)"
                 >
-                  ⏸
+                  <Pause className="w-4 h-4 text-white" />
                 </button>
               )}
             </div>
           </div>
 
-          {/* Animated Center Milestone / Mystery Box Banner Toast */}
           {banner && (
             <div className="flex justify-center -mt-4 pointer-events-none">
               <div
                 key={banner.id}
-                className="banner-toast px-5 py-2 rounded-full bg-slate-950/92 border-2 shadow-2xl font-titan text-sm sm:text-base tracking-wider uppercase"
+                className="banner-toast px-5 py-2 rounded-full bg-slate-950/94 border-2 shadow-2xl font-titan text-sm sm:text-base tracking-wider uppercase"
                 style={{ borderColor: banner.color, color: banner.color }}
               >
                 {banner.text}
@@ -521,136 +620,131 @@ export default function App() {
             </div>
           )}
 
-        {/* Center Notifications: Active Powerups & Hoverboard */}
-        <div className="flex flex-col items-center gap-2">
-          {/* Active Hoverboard Shield Alert */}
-          {activePowerups.hoverboard && (
-            <div className="hoverboard-active-banner px-4 py-1.5 rounded-full bg-emerald-700/90 border-2 border-emerald-300 text-emerald-100 font-titan text-xs sm:text-sm tracking-wider flex items-center gap-2 shadow-xl">
-              <span>🛹</span>
-              <span>TEJAS HOVERBOARD ACTIVE</span>
-            </div>
-          )}
-
-          {/* Active Powerups Countdown Bar */}
-          <div className="flex flex-wrap items-center justify-center gap-2">
-            {activePowerups.magnet > 0 && (
-              <div className="flex items-center gap-2 px-3 py-1 rounded-full bg-slate-900/90 border border-orange-500 text-xs text-orange-300 shadow">
-                <span>🧲 Chumbak</span>
-                <div className="w-16 h-2 bg-slate-800 rounded-full overflow-hidden">
-                  <div
-                    className="h-full bg-orange-500 rounded-full"
-                    style={{ width: `${(activePowerups.magnet / 10) * 100}%` }}
-                  />
-                </div>
+          <div className="flex flex-col items-center gap-2">
+            {activePowerups.hoverboard && (
+              <div className="hoverboard-active-banner px-4 py-1.5 rounded-full bg-emerald-800/92 border-2 border-emerald-300 text-emerald-100 font-titan text-xs sm:text-sm tracking-wider flex items-center gap-2 shadow-xl">
+                <span>🛹</span>
+                <span>TEJAS HOVERBOARD ACTIVE</span>
               </div>
             )}
 
-            {activePowerups.multiplier > 0 && (
-              <div className="flex items-center gap-2 px-3 py-1 rounded-full bg-slate-900/90 border border-yellow-500 text-xs text-yellow-300 shadow">
-                <span>🪙 2X Sona</span>
-                <div className="w-16 h-2 bg-slate-800 rounded-full overflow-hidden">
-                  <div
-                    className="h-full bg-yellow-400 rounded-full"
-                    style={{ width: `${(activePowerups.multiplier / 10) * 100}%` }}
-                  />
+            <div className="flex flex-wrap items-center justify-center gap-2">
+              {activePowerups.magnet > 0 && (
+                <div className="flex items-center gap-2 px-3 py-1 rounded-full bg-slate-900/92 border border-orange-500 text-xs text-orange-300 shadow">
+                  <span>🧲 Magnet</span>
+                  <div className="w-14 h-1.5 bg-slate-800 rounded-full overflow-hidden">
+                    <div
+                      className="h-full bg-orange-500 rounded-full"
+                      style={{ width: `${Math.min(100, (activePowerups.magnet / 10) * 100)}%` }}
+                    />
+                  </div>
                 </div>
-              </div>
-            )}
+              )}
 
-            {activePowerups.boots > 0 && (
-              <div className="flex items-center gap-2 px-3 py-1 rounded-full bg-slate-900/90 border border-green-500 text-xs text-green-300 shadow">
-                <span>👟 Super Boots</span>
-                <div className="w-16 h-2 bg-slate-800 rounded-full overflow-hidden">
-                  <div
-                    className="h-full bg-green-500 rounded-full"
-                    style={{ width: `${(activePowerups.boots / 10) * 100}%` }}
-                  />
+              {activePowerups.multiplier > 0 && (
+                <div className="flex items-center gap-2 px-3 py-1 rounded-full bg-slate-900/92 border border-yellow-500 text-xs text-yellow-300 shadow">
+                  <span>🪙 2X Gold</span>
+                  <div className="w-14 h-1.5 bg-slate-800 rounded-full overflow-hidden">
+                    <div
+                      className="h-full bg-yellow-400 rounded-full"
+                      style={{ width: `${Math.min(100, (activePowerups.multiplier / 10) * 100)}%` }}
+                    />
+                  </div>
                 </div>
-              </div>
-            )}
+              )}
 
-            {activePowerups.jetpack > 0 && (
-              <div className="flex items-center gap-2 px-3 py-1 rounded-full bg-slate-900/90 border border-sky-400 text-xs text-sky-300 shadow">
-                <span>🚀 Jetpack</span>
-                <div className="w-16 h-2 bg-slate-800 rounded-full overflow-hidden">
-                  <div
-                    className="h-full bg-sky-400 rounded-full"
-                    style={{ width: `${(activePowerups.jetpack / 7) * 100}%` }}
-                  />
+              {activePowerups.boots > 0 && (
+                <div className="flex items-center gap-2 px-3 py-1 rounded-full bg-slate-900/92 border border-green-500 text-xs text-green-300 shadow">
+                  <span>👟 Boots</span>
+                  <div className="w-14 h-1.5 bg-slate-800 rounded-full overflow-hidden">
+                    <div
+                      className="h-full bg-green-500 rounded-full"
+                      style={{ width: `${Math.min(100, (activePowerups.boots / 10) * 100)}%` }}
+                    />
+                  </div>
                 </div>
-              </div>
-            )}
+              )}
 
-            {activePowerups.shield > 0 && (
-              <div className="flex items-center gap-2 px-3 py-1 rounded-full bg-slate-900/90 border border-purple-400 text-xs text-purple-300 shadow">
-                <span>🛡️ Shield</span>
-                <div className="w-16 h-2 bg-slate-800 rounded-full overflow-hidden">
-                  <div
-                    className="h-full bg-purple-400 rounded-full"
-                    style={{ width: `${(activePowerups.shield / 12) * 100}%` }}
-                  />
+              {activePowerups.jetpack > 0 && (
+                <div className="flex items-center gap-2 px-3 py-1 rounded-full bg-slate-900/92 border border-sky-400 text-xs text-sky-300 shadow">
+                  <span>🚀 Jetpack</span>
+                  <div className="w-14 h-1.5 bg-slate-800 rounded-full overflow-hidden">
+                    <div
+                      className="h-full bg-sky-400 rounded-full"
+                      style={{ width: `${Math.min(100, (activePowerups.jetpack / 7) * 100)}%` }}
+                    />
+                  </div>
                 </div>
-              </div>
-            )}
-          </div>
-        </div>
+              )}
 
-        {/* Mobile On-Screen Virtual Controls */}
-        {touchControlsEnabled && gameState === 'play' && (
-          <div className="pointer-events-auto flex items-center justify-between pb-2">
-            <div className="flex items-center gap-2">
-              <button
-                onClick={() => engineRef.current?.moveLane(-1)}
-                className="w-14 h-14 rounded-2xl bg-slate-900/80 border-2 border-slate-600 active:bg-orange-600 flex items-center justify-center text-2xl font-bold shadow-lg"
-              >
-                ←
-              </button>
-              <button
-                onClick={() => engineRef.current?.moveLane(1)}
-                className="w-14 h-14 rounded-2xl bg-slate-900/80 border-2 border-slate-600 active:bg-orange-600 flex items-center justify-center text-2xl font-bold shadow-lg"
-              >
-                →
-              </button>
-            </div>
-
-            {/* Quick Hoverboard Button */}
-            <button
-              onClick={() => engineRef.current?.activateHoverboard()}
-              className="w-12 h-12 rounded-full bg-emerald-800/80 border-2 border-emerald-400 active:bg-emerald-600 flex items-center justify-center text-xl shadow-lg"
-              title="Activate Hoverboard"
-            >
-              🛹
-            </button>
-
-            <div className="flex items-center gap-2">
-              <button
-                onClick={() => engineRef.current?.jump()}
-                className="w-14 h-14 rounded-2xl bg-slate-900/80 border-2 border-slate-600 active:bg-blue-600 flex items-center justify-center text-2xl font-bold shadow-lg"
-              >
-                ↑
-              </button>
-              <button
-                onClick={() => engineRef.current?.slide()}
-                className="w-14 h-14 rounded-2xl bg-slate-900/80 border-2 border-slate-600 active:bg-blue-600 flex items-center justify-center text-2xl font-bold shadow-lg"
-              >
-                ↓
-              </button>
+              {activePowerups.shield > 0 && (
+                <div className="flex items-center gap-2 px-3 py-1 rounded-full bg-slate-900/92 border border-purple-400 text-xs text-purple-300 shadow">
+                  <span>🛡️ Shield</span>
+                  <div className="w-14 h-1.5 bg-slate-800 rounded-full overflow-hidden">
+                    <div
+                      className="h-full bg-purple-400 rounded-full"
+                      style={{ width: `${Math.min(100, (activePowerups.shield / 18) * 100)}%` }}
+                    />
+                  </div>
+                </div>
+              )}
             </div>
           </div>
+
+          {touchControlsEnabled && gameState === 'play' && (
+            <div className="pointer-events-auto flex items-center justify-between pb-2">
+              <div className="flex items-center gap-2">
+                <button
+                  onClick={() => engineRef.current?.moveLane(-1)}
+                  className="w-14 h-14 rounded-2xl bg-slate-900/88 border-2 border-slate-600 active:bg-orange-600 flex items-center justify-center text-2xl font-bold shadow-lg"
+                >
+                  ←
+                </button>
+                <button
+                  onClick={() => engineRef.current?.moveLane(1)}
+                  className="w-14 h-14 rounded-2xl bg-slate-900/88 border-2 border-slate-600 active:bg-orange-600 flex items-center justify-center text-2xl font-bold shadow-lg"
+                >
+                  →
+                </button>
+              </div>
+              <button
+                onClick={() => engineRef.current?.activateHoverboard()}
+                className="w-12 h-12 rounded-full bg-emerald-800/88 border-2 border-emerald-400 active:bg-emerald-600 flex items-center justify-center text-xl shadow-lg"
+                title="Activate Hoverboard"
+              >
+                🛹
+              </button>
+              <div className="flex items-center gap-2">
+                <button
+                  onClick={() => engineRef.current?.jump()}
+                  className="w-14 h-14 rounded-2xl bg-slate-900/88 border-2 border-slate-600 active:bg-blue-600 flex items-center justify-center text-2xl font-bold shadow-lg"
+                >
+                  ↑
+                </button>
+                <button
+                  onClick={() => engineRef.current?.slide()}
+                  className="w-14 h-14 rounded-2xl bg-slate-900/88 border-2 border-slate-600 active:bg-blue-600 flex items-center justify-center text-2xl font-bold shadow-lg"
+                >
+                  ↓
+                </button>
+              </div>
+            </div>
           )}
         </div>
       )}
 
-      {/* Floating Hero Start Stage — lets the live 3D railway world breathe! */}
-      {gameState === 'ready' && !showShop && !showMissions && !showAwards && !showSettings && (
+      {/* Minimalistic Sleek Lobby Overlay — Unobstructed 3D World Preview */}
+      {gameState === 'ready' && !anyModalOpen && (
         <div className="absolute inset-0 z-20 flex flex-col justify-between p-4 sm:p-6 pointer-events-none">
-          {/* Top Bar: Best Score, Rank/AP & Rupee Vault */}
+          {/* Top Minimal Bar */}
           <div className="flex items-center justify-between gap-2 pointer-events-auto">
             <div className="flex items-center gap-2 flex-wrap">
-              <div className="flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-slate-950/80 border border-yellow-400/50 shadow-lg">
-                <span>👑</span>
+              <div className="flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-slate-950/86 border border-yellow-400/50 shadow-lg">
+                <Crown className="w-3.5 h-3.5 text-yellow-400" />
                 <span className="text-[11px] font-bold text-slate-300 uppercase">Best</span>
-                <span className="font-titan text-sm sm:text-base text-yellow-300">{highScore}</span>
+                <span className="font-titan text-sm sm:text-base text-yellow-300 tabular-nums">
+                  {formatCoins(highScore)}
+                </span>
               </div>
 
               <button
@@ -658,178 +752,415 @@ export default function App() {
                   sounds.init();
                   setShowAwards(true);
                 }}
-                className="flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-slate-950/80 border border-sky-400/60 hover:border-yellow-300 transition-colors shadow-lg"
-                title="View Rank & Trophies"
+                className="flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-slate-950/86 border border-sky-400/50 hover:border-yellow-300 transition-colors shadow-lg"
+                title="Rank & Awards"
               >
                 <span className="text-sm">{currentRank.badge}</span>
                 <span className="text-[11px] font-bold text-sky-200 hidden sm:inline">
                   {currentRank.title}
                 </span>
-                <span className="font-titan text-xs sm:text-sm text-sky-300">{awardPoints} AP</span>
+                <span className="font-titan text-xs text-sky-300 tabular-nums">{awardPoints} AP</span>
               </button>
             </div>
 
             <div className="flex items-center gap-2">
-              <div className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-slate-950/80 border border-amber-500/60 shadow-lg">
-                <span className="font-black text-amber-400">₹</span>
-                <span className="font-titan text-base sm:text-lg text-amber-300">{totalRupees}</span>
+              <div className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-slate-950/86 border border-amber-500/60 shadow-lg">
+                <Coins className="w-4 h-4 text-amber-400" />
+                <span className="font-titan text-base sm:text-lg text-amber-300 tabular-nums">
+                  {formatCoins(totalRupees)}
+                </span>
               </div>
               <button
                 onClick={() => {
                   sounds.init();
                   setShowSettings(true);
                 }}
-                className="w-10 h-10 rounded-full bg-slate-950/80 border border-slate-600 flex items-center justify-center text-base hover:border-yellow-400 transition-colors shadow-lg"
+                className="w-10 h-10 rounded-full bg-slate-950/86 border border-slate-600/80 flex items-center justify-center hover:border-yellow-400 transition-colors shadow-lg"
                 title="Settings"
               >
-                ⚙️
+                <Settings className="w-4 h-4 text-slate-200" />
               </button>
             </div>
           </div>
 
-          {/* Center-Upper Floating Title Crest */}
-          <div className="text-center -mt-4 sm:-mt-10 pointer-events-none">
-            <div className="inline-block px-3 py-0.5 mb-2 rounded-full bg-slate-950/70 border border-orange-400/50 text-[11px] font-bold tracking-[0.22em] text-orange-300 uppercase">
-              Express Edition
-            </div>
-            <h1 className="hero-title-glow font-titan text-5xl sm:text-6xl text-transparent bg-clip-text bg-gradient-to-b from-yellow-100 via-amber-300 to-orange-500 tracking-wide leading-none">
+          {/* Center-Upper Floating Title Crest (slides left subtly when drawer open on desktop) */}
+          <div
+            className={`pointer-events-none transition-all duration-300 ${
+              activeDrawer ? 'sm:pr-96 text-center -mt-2' : 'text-center -mt-12 sm:-mt-20'
+            }`}
+          >
+            <h1 className="hero-title-glow font-titan text-5xl sm:text-7xl text-transparent bg-clip-text bg-gradient-to-b from-yellow-100 via-amber-300 to-orange-500 tracking-wide leading-none">
               HIND SURFER
             </h1>
-            <div className="max-w-[220px] mx-auto tiranga-strip mt-2 mb-1">
+            <div className="max-w-[200px] mx-auto tiranga-strip mt-2 mb-1">
               <span />
               <span />
               <span />
             </div>
+            <p className="text-[11px] font-bold tracking-[0.2em] uppercase text-slate-200/85 drop-shadow">
+              {activeWeather.shortName} · {activeTrain.category} · {selectedCharacter.name}
+            </p>
           </div>
 
-          {/* Bottom Sleek Launch Dock */}
-          <div className="hero-dock w-full max-w-lg mx-auto p-3.5 sm:p-4 rounded-3xl pointer-events-auto">
-            {/* Theme Tabs (Live 3D Preview — 5 Weather Stations!) */}
-            <div className="grid grid-cols-5 gap-1 mb-2.5">
-              {THEME_LIST.map((theme) => {
-                const isSelected = selectedTheme === theme.id;
-                return (
-                  <button
-                    key={theme.id}
-                    onClick={() => handleSelectTheme(theme.id)}
-                    title={theme.name}
-                    className={`py-1.5 px-1 rounded-xl border text-center transition-all flex flex-col items-center justify-center gap-0.5 ${
-                      isSelected
-                        ? 'border-sky-400 bg-sky-500/25 text-white font-bold shadow-md'
-                        : 'border-slate-700/90 bg-slate-900/65 text-slate-300 hover:border-slate-500 hover:text-white'
-                    }`}
-                  >
-                    <span className="text-sm leading-none">{theme.emoji}</span>
-                    <span className="text-[10px] font-bold truncate w-full">{theme.shortName}</span>
-                  </button>
-                );
-              })}
-            </div>
+          {/* Right-Side / Mobile-Bottom Categorized Glass Drawer (NO backdrop-filter over WebGL) */}
+          {activeDrawer && (
+            <aside
+              key={charVersion}
+              className="pointer-events-auto fixed z-30 right-3 left-3 bottom-24 sm:left-auto sm:right-5 sm:top-20 sm:bottom-24 sm:w-[390px] rounded-3xl flex flex-col overflow-hidden shadow-2xl border border-amber-300/35"
+              style={{ background: 'rgba(11, 13, 25, 0.94)' }}
+            >
+              {/* Drawer Header */}
+              <div className="flex items-center justify-between px-4 py-3 border-b border-slate-700/80">
+                <div className="flex items-center gap-2">
+                  {activeDrawer === 'characters' && <Users className="w-4 h-4 text-yellow-400" />}
+                  {activeDrawer === 'trains' && <TrainFront className="w-4 h-4 text-sky-400" />}
+                  {activeDrawer === 'weather' && <CloudRain className="w-4 h-4 text-emerald-400" />}
+                  <h2 className="font-titan text-lg tracking-wider text-white uppercase">
+                    {activeDrawer === 'characters' && `CHARACTERS (${CHARACTERS.length})`}
+                    {activeDrawer === 'trains' && `TRAINS (${TRAINS.length})`}
+                    {activeDrawer === 'weather' && `WEATHER (${WEATHER_LIST.length})`}
+                  </h2>
+                </div>
+                <button
+                  onClick={() => setActiveDrawer(null)}
+                  className="w-8 h-8 rounded-full bg-slate-800/90 border border-slate-600/80 flex items-center justify-center text-slate-300 hover:text-white transition-colors"
+                  title="Close drawer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
 
-            {/* Compact Runner Grid (6 Characters with Perks!) */}
-            <div className="grid grid-cols-3 gap-1.5 mb-2">
-              {CHARACTERS.map((char) => {
-                const isSelected = selectedCharacter.id === char.id;
-                return (
-                  <button
-                    key={char.id}
-                    onClick={() => handleSelectCharacter(char)}
-                    title={char.perk}
-                    className={`py-1 px-1.5 rounded-xl border text-left transition-all flex items-center gap-1.5 ${
-                      isSelected
-                        ? 'border-yellow-400 bg-yellow-500/20 text-white shadow-md'
-                        : 'border-slate-700/90 bg-slate-900/60 text-slate-300 hover:border-slate-500'
-                    }`}
-                  >
-                    <span className="text-base leading-none">{char.emoji}</span>
-                    <div className="min-w-0 flex-1">
-                      <div className="text-[10px] font-bold truncate">{char.name.split(' ')[0]}</div>
-                      <div className="text-[9px] font-bold truncate text-amber-300">
-                        {char.unlocked ? '✓' : `₹${char.cost}`}
+              {/* Drawer Scrollable Content */}
+              <div className="flex-1 overflow-y-auto p-3 space-y-2">
+                {activeDrawer === 'characters' &&
+                  CHARACTERS.map((char) => {
+                    const isEquipped = selectedCharacter.id === char.id;
+                    const isSupreme = Boolean(char.isSupreme);
+                    const canAfford = totalRupees >= char.cost;
+                    return (
+                      <button
+                        key={char.id}
+                        onClick={() => handleSelectCharacter(char)}
+                        className={`w-full text-left p-2.5 rounded-2xl border transition-all flex items-center gap-3 ${
+                          isSupreme
+                            ? isEquipped
+                              ? 'border-yellow-300 shadow-[0_0_24px_rgba(255,215,0,0.28)]'
+                              : 'border-amber-400/80 hover:border-yellow-300'
+                            : isEquipped
+                            ? 'border-yellow-400 bg-yellow-500/15'
+                            : 'border-slate-700/80 bg-slate-900/70 hover:border-slate-500'
+                        }`}
+                        style={
+                          isSupreme
+                            ? {
+                                background:
+                                  'linear-gradient(135deg, rgba(49,46,129,0.92) 0%, rgba(120,53,15,0.88) 100%)'
+                              }
+                            : undefined
+                        }
+                      >
+                        <CharacterThumb character={char} size={50} />
+                        <div className="flex-1 min-w-0">
+                          <div className="flex items-center gap-1.5">
+                            <span
+                              className={`font-titan text-sm truncate ${
+                                isSupreme ? 'text-yellow-300 tracking-wider' : 'text-white'
+                              }`}
+                            >
+                              {char.name}
+                            </span>
+                            {isSupreme && (
+                              <span className="px-1.5 py-0.5 rounded bg-yellow-400/20 border border-yellow-300/70 text-[9px] font-bold text-yellow-200 uppercase">
+                                Supreme
+                              </span>
+                            )}
+                          </div>
+                          <div className="text-[10px] text-slate-300 truncate mb-1">
+                            {char.subtitle} · {char.perk}
+                          </div>
+                          <div className="space-y-0.5">
+                            <StatBar label="SPD" value={char.stats.speed} color="#38bdf8" />
+                            <StatBar label="JMP" value={char.stats.jump} color="#34d399" />
+                            <StatBar label="MAG" value={char.stats.magnet} color="#f59e0b" />
+                          </div>
+                        </div>
+                        <div className="shrink-0 text-right pl-1">
+                          {isEquipped ? (
+                            <span className="inline-block px-2.5 py-1 rounded-xl bg-emerald-500/20 border border-emerald-400/80 text-[10px] font-titan text-emerald-300">
+                              EQUIPPED
+                            </span>
+                          ) : char.unlocked ? (
+                            <span className="inline-block px-2.5 py-1 rounded-xl bg-sky-500/20 border border-sky-400/70 text-[10px] font-titan text-sky-200">
+                              EQUIP
+                            </span>
+                          ) : (
+                            <span
+                              className={`inline-block px-2 py-1 rounded-xl border text-[10px] font-titan tabular-nums ${
+                                canAfford
+                                  ? 'bg-amber-500/25 border-yellow-400 text-yellow-200'
+                                  : 'bg-slate-800/90 border-slate-700 text-slate-400'
+                              }`}
+                            >
+                              {char.cost === 0 ? 'FREE' : formatCoins(char.cost)}
+                            </span>
+                          )}
+                        </div>
+                      </button>
+                    );
+                  })}
+
+                {activeDrawer === 'trains' && (
+                  <>
+                    <div className="px-2.5 py-2 rounded-xl bg-sky-950/70 border border-sky-400/45 space-y-2">
+                      <div className="flex items-center gap-2.5">
+                        <TrainLogo train={activeTrain} size={36} />
+                        <div className="flex-1 min-w-0">
+                          <div className="font-titan text-xs text-white truncate">
+                            {activeTrain.name}
+                          </div>
+                          <div className="text-[10px] text-sky-200 truncate">
+                            {TRAIN_BRANDING[activeTrain.id].code} · {TRAIN_BRANDING[activeTrain.id].motto}
+                          </div>
+                        </div>
+                        <button
+                          onClick={startGame}
+                          className="shrink-0 px-3 py-1.5 rounded-xl bg-emerald-400 text-slate-950 font-titan text-[11px] tracking-wider shadow-md hover:bg-emerald-300 transition-colors cursor-pointer"
+                        >
+                          GO LIVE
+                        </button>
+                      </div>
+                      <div className="text-[10px] text-sky-200/90 text-center">
+                        Every train in Live gameplay strictly matches your selected model & logo.
+                      </div>
+                      <div className="grid grid-cols-2 gap-1.5">
+                        <button
+                          onClick={() => {
+                            setTrainSpawnMode('favorite');
+                            engineRef.current?.setTrainSpawnMode('favorite');
+                          }}
+                          className={`py-1 rounded-lg text-[10px] font-titan border transition-colors ${
+                            trainSpawnMode === 'favorite'
+                              ? 'bg-sky-500/30 border-sky-300 text-sky-100'
+                              : 'bg-slate-900/70 border-slate-700 text-slate-400 hover:text-white'
+                          }`}
+                        >
+                          SELECTED ONLY (100%)
+                        </button>
+                        <button
+                          onClick={() => {
+                            setTrainSpawnMode('mix');
+                            engineRef.current?.setTrainSpawnMode('mix');
+                          }}
+                          className={`py-1 rounded-lg text-[10px] font-titan border transition-colors ${
+                            trainSpawnMode === 'mix'
+                              ? 'bg-amber-500/30 border-amber-300 text-amber-100'
+                              : 'bg-slate-900/70 border-slate-700 text-slate-400 hover:text-white'
+                          }`}
+                        >
+                          LEVEL MIX
+                        </button>
                       </div>
                     </div>
-                  </button>
-                );
-              })}
-            </div>
-            <div className="text-[10px] text-center text-sky-200/90 mb-2 truncate">
-              {selectedCharacter.emoji} <span className="font-bold">{selectedCharacter.name}:</span> {selectedCharacter.perk}
-            </div>
+                    {TRAINS.map((train) => {
+                      const isActive = selectedTrainId === train.id;
+                      const brand = TRAIN_BRANDING[train.id];
+                      return (
+                        <button
+                          key={train.id}
+                          onClick={() => handleSelectTrain(train.id)}
+                          className={`w-full text-left p-2.5 rounded-2xl border transition-all flex items-center gap-2.5 ${
+                            isActive
+                              ? 'border-sky-400 bg-sky-500/18 shadow-md'
+                              : 'border-slate-700/80 bg-slate-900/70 hover:border-slate-500'
+                          }`}
+                        >
+                          <TrainLogo train={train} size={32} />
+                          <TrainThumb train={train} width={68} height={42} />
+                          <div className="flex-1 min-w-0">
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="font-titan text-xs text-white truncate">
+                                {train.name}
+                              </span>
+                            </div>
+                            <div className="text-[10px] text-slate-300 truncate mb-1">
+                              {brand.code} · {brand.motto}
+                            </div>
+                            <StatBar label="SPD" value={train.speedRating} color={train.accentColor} />
+                          </div>
+                          {isActive && (
+                            <span className="shrink-0 px-2 py-1 rounded-xl bg-sky-500/25 border border-sky-400 text-[8px] font-titan text-sky-200">
+                              READY
+                            </span>
+                          )}
+                        </button>
+                      );
+                    })}
+                  </>
+                )}
 
-            <div className="grid grid-cols-3 gap-1.5 mb-3">
-              {Object.values(DIFFICULTIES).map((diff) => {
-                const isSelected = selectedDifficulty.id === diff.id;
-                return (
-                  <button
-                    key={diff.id}
-                    onClick={() => handleSelectDifficulty(diff.id)}
-                    className={`py-1.5 px-1 rounded-lg border text-center text-[11px] font-bold transition-all ${
-                      isSelected
-                        ? 'border-orange-500 bg-orange-600/30 text-white'
-                        : 'border-slate-700/90 bg-slate-900/55 text-slate-400 hover:text-white'
-                    }`}
-                  >
-                    {diff.name}
-                  </button>
-                );
-              })}
-            </div>
+                {activeDrawer === 'weather' &&
+                  WEATHER_LIST.map((wx) => {
+                    const isActive = selectedWeather === wx.id;
+                    return (
+                      <button
+                        key={wx.id}
+                        onClick={() => handleSelectWeather(wx.id)}
+                        className={`w-full text-left p-2.5 rounded-2xl border transition-all flex items-center gap-3 ${
+                          isActive
+                            ? 'border-emerald-400 bg-emerald-500/18 shadow-md'
+                            : 'border-slate-700/80 bg-slate-900/70 hover:border-slate-500'
+                        }`}
+                      >
+                        <WeatherThumb weather={wx} size={48} />
+                        <div className="flex-1 min-w-0">
+                          <div className="font-titan text-sm text-white truncate">{wx.name}</div>
+                          <div className="text-[10px] text-slate-300 truncate">
+                            {wx.mood} · {wx.stationName}
+                            {wx.wetRails ? ' · Wet Reflections' : ''}
+                          </div>
+                        </div>
+                        <div className="shrink-0 flex flex-col items-end gap-1">
+                          <div className="flex gap-1">
+                            {wx.swatchColors.map((col, idx) => (
+                              <span
+                                key={idx}
+                                className="w-2.5 h-2.5 rounded-full border border-white/25"
+                                style={{ backgroundColor: col }}
+                              />
+                            ))}
+                          </div>
+                          {isActive && (
+                            <span className="text-[9px] font-titan text-emerald-300">ACTIVE</span>
+                          )}
+                        </div>
+                      </button>
+                    );
+                  })}
+              </div>
+            </aside>
+          )}
 
-            {/* Primary CTA + Quick Action Buttons */}
-            <button
-              onClick={startGame}
-              style={{ color: '#0a0602' }}
-              className="arcade-btn-primary w-full py-3 px-6 rounded-2xl font-titan text-xl tracking-wider uppercase flex items-center justify-center gap-2 mb-2.5"
+          {/* Sleek Minimal Bottom Navigation Dock: 3 Categorized Columns + Play */}
+          <div className="pointer-events-auto w-full max-w-2xl mx-auto flex flex-col gap-2">
+            {/* 3 Primary Interactive Columns + Play */}
+            <div
+              className="hero-dock p-2 rounded-3xl grid grid-cols-2 sm:grid-cols-[1fr_1fr_1fr_auto] gap-2 items-center"
+              style={{ background: 'rgba(11, 13, 25, 0.9)' }}
             >
-              <span>▶</span> PLAY • DAUDNA SHURU KARO
-            </button>
+              <button
+                onClick={() => toggleDrawer('characters')}
+                className={`py-2.5 px-3 rounded-2xl border flex items-center justify-center gap-2 font-titan text-xs sm:text-sm tracking-wider transition-all ${
+                  activeDrawer === 'characters'
+                    ? 'border-yellow-400 bg-yellow-500/25 text-yellow-200'
+                    : 'border-slate-700/90 bg-slate-900/75 text-slate-200 hover:border-yellow-400/60'
+                }`}
+              >
+                <Users className="w-4 h-4 text-yellow-400" />
+                <span>CHARACTERS</span>
+              </button>
 
-            <div className="grid grid-cols-3 gap-1.5">
               <button
-                onClick={() => {
-                  sounds.init();
-                  setShowShop(true);
-                }}
-                className="arcade-btn-secondary py-2 px-2 rounded-xl font-bold text-[11px] text-white flex items-center justify-center gap-1"
+                onClick={() => toggleDrawer('trains')}
+                className={`py-2.5 px-3 rounded-2xl border flex items-center justify-center gap-2 font-titan text-xs sm:text-sm tracking-wider transition-all ${
+                  activeDrawer === 'trains'
+                    ? 'border-sky-400 bg-sky-500/25 text-sky-200'
+                    : 'border-slate-700/90 bg-slate-900/75 text-slate-200 hover:border-sky-400/60'
+                }`}
               >
-                <span>🛒</span> DUKAN
+                <TrainFront className="w-4 h-4 text-sky-400" />
+                <span>TRAINS</span>
               </button>
+
               <button
-                onClick={() => {
-                  sounds.init();
-                  setShowMissions(true);
-                }}
-                className="py-2 px-2 rounded-xl font-bold text-[11px] text-yellow-200 bg-purple-900/80 border border-purple-400/70 hover:bg-purple-800/80 transition-colors flex items-center justify-center gap-1"
+                onClick={() => toggleDrawer('weather')}
+                className={`py-2.5 px-3 rounded-2xl border flex items-center justify-center gap-2 font-titan text-xs sm:text-sm tracking-wider transition-all ${
+                  activeDrawer === 'weather'
+                    ? 'border-emerald-400 bg-emerald-500/25 text-emerald-200'
+                    : 'border-slate-700/90 bg-slate-900/75 text-slate-200 hover:border-emerald-400/60'
+                }`}
               >
-                <span>🎯</span> {missions.filter((m) => m.completed).length}/{missions.length} TASKS
+                <CloudRain className="w-4 h-4 text-emerald-400" />
+                <span>WEATHER</span>
               </button>
+
               <button
-                onClick={() => {
-                  sounds.init();
-                  setShowAwards(true);
-                }}
-                className="py-2 px-2 rounded-xl font-bold text-[11px] text-amber-200 bg-amber-900/70 border border-amber-400/70 hover:bg-amber-800/80 transition-colors flex items-center justify-center gap-1"
+                onClick={startGame}
+                style={{ color: '#0a0602' }}
+                className="arcade-btn-primary py-2.5 px-6 rounded-2xl font-titan text-base sm:text-lg tracking-wider uppercase flex items-center justify-center gap-2"
               >
-                <span>🏆</span> {awards.filter((a) => a.unlocked).length}/{awards.length} AWARDS
+                <Play className="w-4 h-4 fill-current" />
+                <span>PLAY</span>
               </button>
             </div>
 
-            <p className="text-[11px] text-slate-400 text-center mt-2">
-              <span className="text-slate-200 font-semibold">← →</span> Lane •{' '}
-              <span className="text-slate-200 font-semibold">↑</span> Jump •{' '}
-              <span className="text-slate-200 font-semibold">↓</span> Slide •{' '}
-              <span className="text-slate-200 font-semibold">H</span> Hoverboard
-            </p>
+            {/* Subtle Secondary Utility Strip */}
+            <div className="flex items-center justify-between gap-2 px-1">
+              <div className="flex items-center gap-1.5">
+                {Object.values(DIFFICULTIES).map((diff) => {
+                  const isSel = selectedDifficulty.id === diff.id;
+                  return (
+                    <button
+                      key={diff.id}
+                      onClick={() => handleSelectDifficulty(diff.id)}
+                      className={`px-2.5 py-1 rounded-xl border text-[10px] font-bold transition-all ${
+                        isSel
+                          ? 'border-orange-400 bg-orange-500/30 text-white'
+                          : 'border-slate-700/80 bg-slate-950/75 text-slate-400 hover:text-white'
+                      }`}
+                    >
+                      {diff.name}
+                    </button>
+                  );
+                })}
+              </div>
+
+              <div className="flex items-center gap-1.5">
+                <button
+                  onClick={() => {
+                    sounds.init();
+                    setShowShop(true);
+                  }}
+                  className="flex items-center gap-1 px-2.5 py-1 rounded-xl bg-slate-950/80 border border-slate-700/80 hover:border-sky-400 text-[10px] font-bold text-sky-200"
+                >
+                  <ShoppingBag className="w-3 h-3" />
+                  <span>SHOP</span>
+                </button>
+                <button
+                  onClick={() => {
+                    sounds.init();
+                    setShowMissions(true);
+                  }}
+                  className="flex items-center gap-1 px-2.5 py-1 rounded-xl bg-slate-950/80 border border-slate-700/80 hover:border-purple-400 text-[10px] font-bold text-purple-200"
+                >
+                  <Target className="w-3 h-3" />
+                  <span>
+                    {missions.filter((m) => m.completed).length}/{missions.length}
+                  </span>
+                </button>
+                <button
+                  onClick={() => {
+                    sounds.init();
+                    setShowAwards(true);
+                  }}
+                  className="flex items-center gap-1 px-2.5 py-1 rounded-xl bg-slate-950/80 border border-slate-700/80 hover:border-amber-400 text-[10px] font-bold text-amber-200"
+                >
+                  <Trophy className="w-3 h-3" />
+                  <span>
+                    {awards.filter((a) => a.unlocked).length}/{awards.length}
+                  </span>
+                </button>
+              </div>
+            </div>
           </div>
         </div>
       )}
 
       {/* Game Over Screen */}
       {gameState === 'over' && (
-        <div className="absolute inset-0 z-20 flex items-center justify-center p-4 bg-slate-950/75">
-          <div className="glass-panel w-full max-w-sm p-6 sm:p-7 rounded-3xl text-center relative animate-in fade-in zoom-in-95 duration-200">
+        <div className="absolute inset-0 z-30 flex items-center justify-center p-4 bg-slate-950/78">
+          <div className="glass-panel w-full max-w-sm p-6 sm:p-7 rounded-3xl text-center relative">
             <h2 className="font-titan text-3xl sm:text-4xl text-rose-500 drop-shadow">
-              💥 TAKRA GAYE!
+              RUN OVER
             </h2>
             <div className="tiranga-strip">
               <span />
@@ -838,33 +1169,37 @@ export default function App() {
             </div>
 
             {isNewBest && (
-              <div className="inline-block px-3 py-1 mb-4 rounded-full bg-yellow-500/20 border border-yellow-400 text-yellow-300 font-titan text-xs tracking-wider animate-bounce">
-                🎉 NAYA HIGH SCORE!
+              <div className="inline-block px-3 py-1 mb-4 rounded-full bg-yellow-500/20 border border-yellow-400 text-yellow-300 font-titan text-xs tracking-wider">
+                NEW HIGH SCORE
               </div>
             )}
 
             <div className="grid grid-cols-2 gap-3 mb-3">
-              <div className="p-3 rounded-2xl bg-slate-900/80 border border-slate-700">
+              <div className="p-3 rounded-2xl bg-slate-900/85 border border-slate-700">
                 <div className="text-xs font-bold text-slate-400">SCORE</div>
-                <div className="font-titan text-2xl text-yellow-300">{score}</div>
+                <div className="font-titan text-2xl text-yellow-300 tabular-nums">
+                  {formatCoins(score)}
+                </div>
               </div>
-              <div className="p-3 rounded-2xl bg-slate-900/80 border border-amber-600/40">
-                <div className="text-xs font-bold text-amber-400">RUPEES</div>
-                <div className="font-titan text-2xl text-amber-300">₹ {coins}</div>
+              <div className="p-3 rounded-2xl bg-slate-900/85 border border-amber-600/40">
+                <div className="text-xs font-bold text-amber-400">COINS</div>
+                <div className="font-titan text-2xl text-amber-300 tabular-nums">
+                  +{formatCoins(coins)}
+                </div>
               </div>
             </div>
 
             {lastStats && (
               <div className="grid grid-cols-3 gap-2 mb-4">
-                <div className="p-2 rounded-xl bg-slate-900/70 border border-slate-700/70">
-                  <div className="text-[10px] font-bold text-sky-300">DISTANCE</div>
+                <div className="p-2 rounded-xl bg-slate-900/75 border border-slate-700/70">
+                  <div className="text-[10px] font-bold text-sky-300">DIST</div>
                   <div className="font-titan text-sm text-white">{lastStats.distance}m</div>
                 </div>
-                <div className="p-2 rounded-xl bg-slate-900/70 border border-slate-700/70">
+                <div className="p-2 rounded-xl bg-slate-900/75 border border-slate-700/70">
                   <div className="text-[10px] font-bold text-yellow-300">CLOSE CALLS</div>
                   <div className="font-titan text-sm text-white">{lastStats.nearMisses}</div>
                 </div>
-                <div className="p-2 rounded-xl bg-slate-900/70 border border-slate-700/70">
+                <div className="p-2 rounded-xl bg-slate-900/75 border border-slate-700/70">
                   <div className="text-[10px] font-bold text-orange-300">MAX COMBO</div>
                   <div className="font-titan text-sm text-white">x{lastStats.maxCombo}</div>
                 </div>
@@ -872,21 +1207,23 @@ export default function App() {
             )}
 
             <p className="text-sm text-slate-300 mb-5 font-medium">
-              All-time Best: <strong className="text-yellow-400 font-titan">{highScore}</strong>
+              All-time Best:{' '}
+              <strong className="text-yellow-400 font-titan">{formatCoins(highScore)}</strong>
             </p>
 
             <button
               onClick={startGame}
-              className="arcade-btn-primary w-full py-3.5 px-6 rounded-2xl font-titan text-xl tracking-wider text-white uppercase flex items-center justify-center gap-2 mb-3"
+              style={{ color: '#0a0602' }}
+              className="arcade-btn-primary w-full py-3.5 px-6 rounded-2xl font-titan text-xl tracking-wider uppercase flex items-center justify-center gap-2 mb-3"
             >
-              <span>🔄</span> PHIR SE DAUDO
+              <Play className="w-5 h-5 fill-current" /> PLAY AGAIN
             </button>
 
             <button
               onClick={returnToMenu}
-              className="arcade-btn-secondary w-full py-2.5 px-4 rounded-xl font-bold text-sm text-white flex items-center justify-center gap-1.5"
+              className="arcade-btn-secondary w-full py-2.5 px-4 rounded-xl font-bold text-sm text-white"
             >
-              <span>🏠</span> MAIN MENU
+              MAIN MENU
             </button>
           </div>
         </div>
@@ -894,72 +1231,71 @@ export default function App() {
 
       {/* Pause Screen */}
       {gameState === 'pause' && (
-        <div className="absolute inset-0 z-20 flex items-center justify-center p-4 bg-slate-950/75">
+        <div className="absolute inset-0 z-30 flex items-center justify-center p-4 bg-slate-950/78">
           <div className="glass-panel w-full max-w-sm p-6 sm:p-7 rounded-3xl text-center relative">
-            <h2 className="font-titan text-3xl text-yellow-400">GAME PAUSED</h2>
+            <h2 className="font-titan text-3xl text-yellow-400">PAUSED</h2>
             <div className="tiranga-strip">
               <span />
               <span />
               <span />
             </div>
-            <p className="text-sm text-slate-300 mb-6 font-medium">
-              Thoda aaram lo aur wapas daudo!
-            </p>
+            <p className="text-sm text-slate-300 mb-6">Ready to get back on the rails?</p>
 
             <button
               onClick={togglePause}
-              className="arcade-btn-primary w-full py-3.5 px-6 rounded-2xl font-titan text-lg tracking-wider text-white uppercase flex items-center justify-center gap-2 mb-3"
+              style={{ color: '#0a0602' }}
+              className="arcade-btn-primary w-full py-3.5 px-6 rounded-2xl font-titan text-lg tracking-wider uppercase flex items-center justify-center gap-2 mb-3"
             >
-              <span>▶️</span> RESUME
+              <Play className="w-4 h-4 fill-current" /> RESUME
             </button>
 
             <button
               onClick={returnToMenu}
-              className="arcade-btn-secondary w-full py-2.5 px-4 rounded-xl font-bold text-sm text-white flex items-center justify-center gap-1.5"
+              className="arcade-btn-secondary w-full py-2.5 px-4 rounded-xl font-bold text-sm text-white"
             >
-              <span>🏠</span> MAIN MENU
+              MAIN MENU
             </button>
           </div>
         </div>
       )}
 
-      {/* Station Dukan (Shop Modal) */}
+      {/* Upgrades Shop Modal */}
       {showShop && (
-        <div className="absolute inset-0 z-30 flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-none">
+        <div className="absolute inset-0 z-30 flex items-center justify-center p-4 bg-slate-950/82">
           <div className="glass-panel w-full max-w-md p-6 rounded-3xl relative max-h-[90vh] flex flex-col">
             <button
               onClick={() => setShowShop(false)}
               className="absolute top-4 right-4 w-8 h-8 rounded-full bg-slate-800 border border-slate-600 flex items-center justify-center text-slate-300 hover:text-white"
             >
-              ✕
+              <X className="w-4 h-4" />
             </button>
 
-            <h2 className="font-titan text-2xl sm:text-3xl text-yellow-400">STATION DUKAN</h2>
+            <h2 className="font-titan text-2xl sm:text-3xl text-yellow-400">UPGRADE SHOP</h2>
             <div className="tiranga-strip">
               <span />
               <span />
               <span />
             </div>
 
-            <div className="text-sm font-bold text-amber-300 mb-4 bg-amber-950/60 p-2 rounded-xl border border-amber-700/50 flex items-center justify-between">
-              <span>Aapka Balance:</span>
-              <span className="font-titan text-base">₹ {totalRupees}</span>
+            <div className="text-sm font-bold text-amber-300 mb-4 bg-amber-950/60 p-2.5 rounded-xl border border-amber-700/50 flex items-center justify-between">
+              <span>Balance</span>
+              <span className="font-titan text-base tabular-nums">
+                {formatCoins(totalRupees)} coins
+              </span>
             </div>
 
             <div className="overflow-y-auto space-y-3 flex-1 pr-1">
               {upgrades.map((upg) => {
                 const cost =
                   upg.id === 'hoverboard_item'
-                    ? upg.cost || 50
+                    ? upg.cost || 150
                     : Math.round(upg.baseCost * Math.pow(upg.costMultiplier, upg.level - 1));
-
                 const isMax = upg.id !== 'hoverboard_item' && upg.level >= upg.maxLevel;
                 const canAfford = totalRupees >= cost;
-
                 return (
                   <div
                     key={upg.id}
-                    className="p-3 rounded-2xl bg-slate-900/80 border border-slate-700/80 flex items-center justify-between gap-3"
+                    className="p-3 rounded-2xl bg-slate-900/85 border border-slate-700/80 flex items-center justify-between gap-3"
                   >
                     <div className="flex items-center gap-3">
                       <div className="w-12 h-12 rounded-xl bg-slate-800/80 border border-slate-600 flex items-center justify-center text-2xl">
@@ -979,15 +1315,16 @@ export default function App() {
                     <button
                       onClick={() => handleBuyUpgrade(upg)}
                       disabled={isMax || !canAfford}
+                      style={canAfford && !isMax ? { color: '#0a0602' } : undefined}
                       className={`px-3 py-2 rounded-xl font-titan text-xs whitespace-nowrap transition-all ${
                         isMax
                           ? 'bg-slate-800 text-slate-500 border border-slate-700'
                           : canAfford
-                          ? 'arcade-btn-primary text-white'
+                          ? 'arcade-btn-primary'
                           : 'bg-slate-800 text-slate-400 border border-slate-700 opacity-60'
                       }`}
                     >
-                      {isMax ? 'MAXED' : `₹ ${cost}`}
+                      {isMax ? 'MAXED' : formatCoins(cost)}
                     </button>
                   </div>
                 );
@@ -999,13 +1336,13 @@ export default function App() {
 
       {/* Missions Modal */}
       {showMissions && (
-        <div className="absolute inset-0 z-30 flex items-center justify-center p-4 bg-slate-950/80">
+        <div className="absolute inset-0 z-30 flex items-center justify-center p-4 bg-slate-950/82">
           <div className="glass-panel w-full max-w-md p-6 rounded-3xl relative">
             <button
               onClick={() => setShowMissions(false)}
               className="absolute top-4 right-4 w-8 h-8 rounded-full bg-slate-800 border border-slate-600 flex items-center justify-center text-slate-300 hover:text-white"
             >
-              ✕
+              <X className="w-4 h-4" />
             </button>
 
             <h2 className="font-titan text-2xl sm:text-3xl text-yellow-400">MISSIONS</h2>
@@ -1024,7 +1361,7 @@ export default function App() {
                     className={`p-3 rounded-2xl border ${
                       m.completed
                         ? 'bg-emerald-950/50 border-emerald-400/70'
-                        : 'bg-slate-900/80 border-slate-700'
+                        : 'bg-slate-900/85 border-slate-700'
                     }`}
                   >
                     <div className="flex items-center justify-between mb-1.5">
@@ -1033,7 +1370,7 @@ export default function App() {
                         <span>{m.label}</span>
                       </div>
                       <span className="text-xs font-titan text-amber-300">
-                        {m.completed ? 'CLAIMED ✓' : `+₹${m.reward}`}
+                        {m.completed ? 'CLAIMED' : `+${m.reward}`}
                       </span>
                     </div>
                     <div className="w-full h-2 bg-slate-800 rounded-full overflow-hidden mb-1">
@@ -1053,23 +1390,24 @@ export default function App() {
             {missions.every((m) => m.completed) ? (
               <button
                 onClick={() => engineRef.current?.resetMissions()}
-                className="arcade-btn-primary w-full py-2.5 rounded-xl font-titan text-sm text-black"
+                style={{ color: '#0a0602' }}
+                className="arcade-btn-primary w-full py-2.5 rounded-xl font-titan text-sm"
               >
-                🔄 NEW MISSIONS
+                NEW MISSIONS
               </button>
             ) : (
               <button
                 onClick={() => setShowMissions(false)}
                 className="arcade-btn-secondary w-full py-2.5 rounded-xl font-titan text-sm text-white"
               >
-                BACK TO TRACK
+                DONE
               </button>
             )}
           </div>
         </div>
       )}
 
-      {/* Awards & Trophies Modal */}
+      {/* Awards & Rank Modal */}
       {showAwards && (
         <div className="absolute inset-0 z-30 flex items-center justify-center p-4 bg-slate-950/85">
           <div className="glass-panel w-full max-w-md p-6 rounded-3xl relative max-h-[90vh] flex flex-col">
@@ -1077,7 +1415,7 @@ export default function App() {
               onClick={() => setShowAwards(false)}
               className="absolute top-4 right-4 w-8 h-8 rounded-full bg-slate-800 border border-slate-600 flex items-center justify-center text-slate-300 hover:text-white"
             >
-              ✕
+              <X className="w-4 h-4" />
             </button>
 
             <h2 className="font-titan text-2xl sm:text-3xl text-yellow-400">AWARDS & RANK</h2>
@@ -1087,14 +1425,15 @@ export default function App() {
               <span />
             </div>
 
-            {/* Rank Progress Card */}
             <div className="p-3.5 rounded-2xl bg-slate-900/90 border border-sky-400/60 mb-4">
               <div className="flex items-center justify-between mb-1.5">
                 <div className="flex items-center gap-2">
                   <span className="text-2xl">{currentRank.badge}</span>
                   <div>
                     <div className="font-titan text-base text-white">{currentRank.title}</div>
-                    <div className="text-[11px] text-sky-300 font-bold">{awardPoints} Award Points (AP)</div>
+                    <div className="text-[11px] text-sky-300 font-bold">
+                      {awardPoints} Award Points
+                    </div>
                   </div>
                 </div>
                 {nextRank && (
@@ -1112,14 +1451,8 @@ export default function App() {
                   style={{ width: `${rankPct}%` }}
                 />
               </div>
-              {!nextRank && (
-                <div className="text-[11px] text-yellow-300 font-bold text-center mt-1">
-                  👑 MAX RANK ACHIEVED!
-                </div>
-              )}
             </div>
 
-            {/* Trophy Cards List */}
             <div className="overflow-y-auto space-y-2.5 flex-1 pr-1 mb-4">
               {awards.map((a) => (
                 <div
@@ -1144,7 +1477,7 @@ export default function App() {
                       <div className="font-bold text-sm text-white truncate">{a.name}</div>
                       <div className="text-[11px] text-slate-400 leading-tight">{a.desc}</div>
                       <div className="text-[10px] font-bold text-sky-300 mt-0.5">
-                        +{a.points} AP · +₹{a.rupees}
+                        +{a.points} AP · +{formatCoins(a.rupees)} coins
                       </div>
                     </div>
                   </div>
@@ -1155,7 +1488,7 @@ export default function App() {
                         : 'bg-slate-800 border border-slate-600 text-slate-400'
                     }`}
                   >
-                    {a.unlocked ? 'UNLOCKED ✓' : 'LOCKED'}
+                    {a.unlocked ? 'DONE' : 'LOCKED'}
                   </div>
                 </div>
               ))}
@@ -1165,7 +1498,7 @@ export default function App() {
               onClick={() => setShowAwards(false)}
               className="arcade-btn-secondary w-full py-2.5 rounded-xl font-titan text-sm text-white"
             >
-              BACK TO TRACK
+              DONE
             </button>
           </div>
         </div>
@@ -1173,13 +1506,13 @@ export default function App() {
 
       {/* Settings Modal */}
       {showSettings && (
-        <div className="absolute inset-0 z-30 flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-none">
+        <div className="absolute inset-0 z-30 flex items-center justify-center p-4 bg-slate-950/82">
           <div className="glass-panel w-full max-w-sm p-6 rounded-3xl relative">
             <button
               onClick={() => setShowSettings(false)}
               className="absolute top-4 right-4 w-8 h-8 rounded-full bg-slate-800 border border-slate-600 flex items-center justify-center text-slate-300 hover:text-white"
             >
-              ✕
+              <X className="w-4 h-4" />
             </button>
 
             <h2 className="font-titan text-2xl text-yellow-400">SETTINGS</h2>
@@ -1189,10 +1522,9 @@ export default function App() {
               <span />
             </div>
 
-            <div className="space-y-4 mb-6">
-              {/* Sound Effects */}
-              <div className="flex items-center justify-between p-3 rounded-xl bg-slate-900/80 border border-slate-700">
-                <span className="font-medium text-sm">🔊 Sound Effects</span>
+            <div className="space-y-3 mb-6">
+              <label className="flex items-center justify-between p-3 rounded-xl bg-slate-900/85 border border-slate-700 cursor-pointer">
+                <span className="font-medium text-sm">Sound Effects & Weather Audio</span>
                 <input
                   type="checkbox"
                   checked={soundEnabled}
@@ -1200,14 +1532,15 @@ export default function App() {
                     sounds.init();
                     sounds.soundEnabled = e.target.checked;
                     setSoundEnabled(e.target.checked);
+                    if (!e.target.checked) sounds.stopWeatherAmbience();
+                    else sounds.setWeatherAmbience(WEATHERS[selectedWeather].ambience);
                   }}
                   className="w-5 h-5 accent-orange-500 cursor-pointer"
                 />
-              </div>
+              </label>
 
-              {/* Desi Dholak Music */}
-              <div className="flex items-center justify-between p-3 rounded-xl bg-slate-900/80 border border-slate-700">
-                <span className="font-medium text-sm">🪘 Desi Dholak Beats</span>
+              <label className="flex items-center justify-between p-3 rounded-xl bg-slate-900/85 border border-slate-700 cursor-pointer">
+                <span className="font-medium text-sm">Rhythm Dholak Beats</span>
                 <input
                   type="checkbox"
                   checked={musicEnabled}
@@ -1222,25 +1555,73 @@ export default function App() {
                   }}
                   className="w-5 h-5 accent-orange-500 cursor-pointer"
                 />
-              </div>
+              </label>
 
-              {/* On-Screen Touch Buttons */}
-              <div className="flex items-center justify-between p-3 rounded-xl bg-slate-900/80 border border-slate-700">
-                <span className="font-medium text-sm">📱 On-Screen Touch Buttons</span>
+              <label className="flex items-center justify-between p-3 rounded-xl bg-slate-900/85 border border-slate-700 cursor-pointer">
+                <span className="font-medium text-sm">On-Screen Touch Buttons</span>
                 <input
                   type="checkbox"
                   checked={touchControlsEnabled}
                   onChange={(e) => setTouchControlsEnabled(e.target.checked)}
                   className="w-5 h-5 accent-orange-500 cursor-pointer"
                 />
+              </label>
+
+              <label className="flex items-center justify-between p-3 rounded-xl bg-slate-900/85 border border-slate-700 cursor-pointer">
+                <span className="font-medium text-sm">Dynamic Day/Night Cycle</span>
+                <input
+                  type="checkbox"
+                  checked={autoDayNight}
+                  onChange={(e) => {
+                    const next = e.target.checked;
+                    setAutoDayNight(next);
+                    if (engineRef.current) {
+                      engineRef.current.r.autoDayNight = next;
+                    }
+                  }}
+                  className="w-5 h-5 accent-cyan-400 cursor-pointer"
+                />
+              </label>
+
+              <div className="flex items-center justify-between p-3 rounded-xl bg-slate-900/85 border border-slate-700 gap-2">
+                <span className="font-medium text-sm">Graphics Quality</span>
+                <div className="flex gap-1.5">
+                  <button
+                    onClick={() => {
+                      setQualityMode('ultra');
+                      engineRef.current?.r.setQualityMode('ultra');
+                    }}
+                    className={`px-2.5 py-1 rounded-lg text-xs font-titan border transition-colors ${
+                      qualityMode === 'ultra'
+                        ? 'bg-cyan-500/30 border-cyan-300 text-cyan-100'
+                        : 'bg-slate-800 border-slate-700 text-slate-400 hover:text-white'
+                    }`}
+                  >
+                    ULTRA
+                  </button>
+                  <button
+                    onClick={() => {
+                      setQualityMode('smooth');
+                      engineRef.current?.r.setQualityMode('smooth');
+                    }}
+                    className={`px-2.5 py-1 rounded-lg text-xs font-titan border transition-colors ${
+                      qualityMode === 'smooth'
+                        ? 'bg-emerald-500/30 border-emerald-300 text-emerald-100'
+                        : 'bg-slate-800 border-slate-700 text-slate-400 hover:text-white'
+                    }`}
+                  >
+                    60 FPS
+                  </button>
+                </div>
               </div>
             </div>
 
             <button
               onClick={() => setShowSettings(false)}
-              className="arcade-btn-primary w-full py-2.5 rounded-xl font-titan text-sm text-white"
+              style={{ color: '#0a0602' }}
+              className="arcade-btn-primary w-full py-2.5 rounded-xl font-titan text-sm"
             >
-              THEEK HAI (DONE)
+              DONE
             </button>
           </div>
         </div>
