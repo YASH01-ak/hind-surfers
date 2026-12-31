@@ -125,3 +125,22 @@
 .banner-toast {
   animation: banner-drop 2.2s ease forwards;
 }
+
+/* Explicit touch-friendly scrollbar inside drawers/modals */
+.overflow-y-auto {
+  touch-action: pan-y;
+  -webkit-overflow-scrolling: touch;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(251, 191, 36, 0.55) rgba(15, 23, 42, 0.45);
+}
+.overflow-y-auto::-webkit-scrollbar {
+  width: 5px;
+}
+.overflow-y-auto::-webkit-scrollbar-track {
+  background: rgba(15, 23, 42, 0.4);
+  border-radius: 9999px;
+}
+.overflow-y-auto::-webkit-scrollbar-thumb {
+  background: rgba(251, 191, 36, 0.55);
+  border-radius: 9999px;
+}

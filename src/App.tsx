@@ -397,12 +397,13 @@ export default function App() {
 
   const handlePointerDown = (e: React.PointerEvent) => {
     sounds.init();
+    if (engineRef.current?.state !== 'play') return;
     const now = performance.now();
     const prevTime = touchStartRef.current.time;
     const interval = now - prevTime;
     touchStartRef.current = { x: e.clientX, y: e.clientY, time: now };
 
-    if (interval > 40 && interval < 320 && engineRef.current?.state === 'play') {
+    if (interval > 40 && interval < 320) {
       engineRef.current.activateHoverboard();
     }
   };
@@ -813,7 +814,7 @@ export default function App() {
           {activeDrawer && (
             <aside
               key={charVersion}
-              className="pointer-events-auto fixed z-30 right-3 left-3 top-16 bottom-24 max-h-[calc(100dvh-10rem)] sm:max-h-none sm:left-auto sm:right-5 sm:top-20 sm:bottom-24 sm:w-[390px] min-h-0 rounded-3xl flex flex-col overflow-hidden shadow-2xl border border-amber-300/35"
+              className="pointer-events-auto fixed z-30 right-3 left-3 top-16 bottom-44 sm:left-auto sm:right-5 sm:top-20 sm:bottom-24 sm:w-[390px] min-h-0 rounded-3xl flex flex-col overflow-hidden shadow-2xl border border-amber-300/35"
               style={{ background: 'rgba(11, 13, 25, 0.94)' }}
             >
               {/* Drawer Header */}
