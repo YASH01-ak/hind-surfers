@@ -1796,28 +1796,5 @@ export function createChaserRig(mats: SharedMaterials): PlayerRig {
   badgeR.position.set(0.36, 1.66, 0.04);
   rig.bodyPivot.add(badgeR);
 
-  // Flashlight bulb + volumetric searchlight cone cutting through tunnels/night
-  const torch = new THREE.Mesh(new THREE.SphereGeometry(0.12, 10, 8), new THREE.MeshBasicMaterial({ color: 0xfff8dc }));
-  torch.position.set(0, -0.58, -0.2);
-  torch.name = 'chaserTorch';
-  rig.rightArmPivot.add(torch);
-
-  const coneGeo = new THREE.ConeGeometry(0.95, 5.2, 12, 1, true);
-  coneGeo.rotateX(-Math.PI / 2);
-  coneGeo.translate(0, 0, -2.6);
-  const coneMat = new THREE.MeshBasicMaterial({
-    color: 0xfff4c2,
-    map: mats.lightBeamTex,
-    transparent: true,
-    opacity: 0.16,
-    blending: THREE.AdditiveBlending,
-    depthWrite: false,
-    side: THREE.DoubleSide
-  });
-  const cone = new THREE.Mesh(coneGeo, coneMat);
-  cone.position.set(0, -0.58, -0.22);
-  cone.name = 'chaserBeam';
-  rig.rightArmPivot.add(cone);
-  rig.group.userData.chaserBeam = cone;
   return rig;
 }

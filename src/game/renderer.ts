@@ -126,6 +126,10 @@ export class GameRenderer {
   private inTunnelPrev = false;
   public isInTunnel = false;
   public autoDayNight = true;
+  public readonly isMobile: boolean =
+    typeof window !== 'undefined' &&
+    (Boolean(window.matchMedia?.('(pointer: coarse)').matches) ||
+      /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent));
   public qualityMode: 'ultra' | 'smooth' = 'ultra';
   private aliveSet = new Set<GameObject>();
   private skyOverlayDome!: THREE.Mesh;
@@ -219,15 +223,21 @@ export class GameRenderer {
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 0.92;
-    // Cap DPR at 1.5 for rock-solid 60 FPS on Retina/4K Chrome
-    const dpr = this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, 1.5);
+    // Start phones in crisp, lag-free direct mode (finer pixels via DPR up to 2.0, zero multi-pass bloom lag!)
+    this.qualityMode = this.isMobile ? 'smooth' : 'ultra';
+    const dpr = this.isSoftwareGl
+      ? 1
+      : this.isMobile
+      ? Math.min(window.devicePixelRatio || 1, 2.0)
+      : Math.min(window.devicePixelRatio || 1, 1.75);
     this.renderer.setPixelRatio(dpr);
     this.renderer.setSize(this.W, this.H, false);
-    this.renderer.shadowMap.enabled = !this.isSoftwareGl;
+    this.renderer.shadowMap.enabled = !this.isSoftwareGl && this.qualityMode === 'ultra';
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 
     this.scene = new THREE.Scene();
-    const maxAniso = this.renderer.capabilities.getMaxAnisotropy();
+    const rawAniso = this.renderer.capabilities.getMaxAnisotropy();
+    const maxAniso = this.isMobile ? Math.min(rawAniso, 4) : rawAniso;
     this.textures = createProceduralTextures(maxAniso);
     this.mats = createSharedMaterials(this.textures);
 
@@ -263,7 +273,7 @@ export class GameRenderer {
     this.sunLight = new THREE.DirectionalLight(0xffe0a3, 2.35);
     this.sunLight.position.set(16, 22, -26);
     this.sunLight.target.position.set(0, 0, -14);
-    this.sunLight.castShadow = !this.isSoftwareGl;
+    this.sunLight.castShadow = !this.isSoftwareGl && this.qualityMode === 'ultra';
     this.sunLight.shadow.mapSize.set(1024, 1024);
     this.sunLight.shadow.camera.near = 4;
     this.sunLight.shadow.camera.far = 68;
@@ -346,8 +356,8 @@ export class GameRenderer {
     this.scene.add(this.chaserRig.group);
     this.scene.add(this.particleGroup);
 
-    // Post-processing Bloom at quarter resolution (identical glow, 4x faster on Chrome!)
-    if (!this.isSoftwareGl) {
+    // Post-processing Bloom on desktop/non-mobile (direct hardware AA render on phones = massive FPS gain & sharper pixels!)
+    if (!this.isSoftwareGl && !this.isMobile) {
       try {
         this.composer = new EffectComposer(this.renderer);
         this.composer.setPixelRatio(dpr);
@@ -366,6 +376,8 @@ export class GameRenderer {
         this.composer = null;
         this.bloomPass = null;
       }
+    } else if (!this.isSoftwareGl) {
+      this.renderer.compile(this.scene, this.camera);
     }
   }
 
@@ -373,11 +385,15 @@ export class GameRenderer {
     this.qualityMode = mode;
     if (this.fallback || !this.renderer) return;
     if (this.isSoftwareGl) return;
-    const targetDpr = mode === 'smooth' ? 1 : Math.min(window.devicePixelRatio || 1, 1.5);
+    // Crisp high-density pixels in smooth mode (no heavy bloom/shadow passes) for ultra-sharp lag-free play
+    const targetDpr =
+      mode === 'smooth'
+        ? Math.min(window.devicePixelRatio || 1, 2.0)
+        : Math.min(window.devicePixelRatio || 1, this.isMobile ? 1.5 : 1.75);
     this.renderer.setPixelRatio(targetDpr);
     this.renderer.setSize(this.W, this.H, false);
-    this.renderer.shadowMap.enabled = mode === 'ultra';
-    this.sunLight.castShadow = mode === 'ultra';
+    this.renderer.shadowMap.enabled = mode === 'ultra' && !this.isMobile;
+    this.sunLight.castShadow = mode === 'ultra' && !this.isMobile;
     if (this.composer) {
       this.composer.setPixelRatio(targetDpr);
       this.composer.setSize(this.W, this.H);
@@ -554,8 +570,8 @@ export class GameRenderer {
   }
 
   private buildWeather() {
-    // 1. Rain / Acid Rain / Thunder Streaks
-    const rainCount = 420;
+    // 1. Rain / Acid Rain / Thunder Streaks (tuned count for smooth mobile FPS)
+    const rainCount = this.isMobile ? 190 : 420;
     const positions = new Float32Array(rainCount * 6);
     for (let i = 0; i < rainCount; i++) {
       this.rainSeeds.push({
@@ -575,7 +591,7 @@ export class GameRenderer {
     this.scene.add(this.rainLines);
 
     // 2. Wet ground splash ripples
-    const splashCount = 48;
+    const splashCount = this.isMobile ? 24 : 48;
     const splashGeo = new THREE.RingGeometry(0.18, 0.26, 16);
     splashGeo.rotateX(-Math.PI / 2);
     this.splashMesh = new THREE.InstancedMesh(
@@ -591,7 +607,7 @@ export class GameRenderer {
     this.scene.add(this.splashMesh);
 
     // 3. Tumbling plane particles (Autumn Leaves / Cherry Blossom Petals)
-    const leafCount = 150;
+    const leafCount = this.isMobile ? 75 : 150;
     this.leafMat = new THREE.MeshBasicMaterial({ side: THREE.DoubleSide });
     this.leafMesh = new THREE.InstancedMesh(new THREE.PlaneGeometry(0.28, 0.16), this.leafMat, leafCount);
     this.leafMesh.visible = false;
@@ -609,7 +625,7 @@ export class GameRenderer {
     this.scene.add(this.leafMesh);
 
     // 4. Soft feathered drifting points (Snow / Sand / Embers / Neon / Blood / Cosmic Stars / Fog)
-    const dCount = 420;
+    const dCount = this.isMobile ? 190 : 420;
     const dPos = new Float32Array(dCount * 3);
     const dCol = new Float32Array(dCount * 3);
     for (let i = 0; i < dCount; i++) {
@@ -823,8 +839,17 @@ export class GameRenderer {
     }
     this.camera.aspect = this.W / Math.max(1, this.H);
     this.camera.updateProjectionMatrix();
+    const targetDpr = this.isSoftwareGl
+      ? 1
+      : this.qualityMode === 'smooth'
+      ? Math.min(window.devicePixelRatio || 1, 2.0)
+      : Math.min(window.devicePixelRatio || 1, this.isMobile ? 1.5 : 1.75);
+    this.renderer.setPixelRatio(targetDpr);
     this.renderer.setSize(this.W, this.H, false);
-    if (this.composer) this.composer.setSize(this.W, this.H);
+    if (this.composer) {
+      this.composer.setPixelRatio(targetDpr);
+      this.composer.setSize(this.W, this.H);
+    }
     if (this.bloomPass) {
       this.bloomPass.resolution.set(Math.max(1, Math.floor(this.W / 4)), Math.max(1, Math.floor(this.H / 4)));
     }
@@ -1180,12 +1205,6 @@ export class GameRenderer {
     this.mats.neonSign.emissiveIntensity = THREE.MathUtils.lerp(0.6, 2.8, neonFactor);
     this.mats.neonTrimCyan.emissiveIntensity = THREE.MathUtils.lerp(0.5, 3.0, neonFactor);
     this.mats.neonTrimPink.emissiveIntensity = THREE.MathUtils.lerp(0.5, 3.0, neonFactor);
-
-    // Chaser flashlight beam blazes bright in tunnels & night!
-    const chaserBeam = this.chaserRig.group.userData.chaserBeam as THREE.Mesh | undefined;
-    if (chaserBeam) {
-      (chaserBeam.material as THREE.MeshBasicMaterial).opacity = THREE.MathUtils.lerp(0.08, 0.42, neonFactor);
-    }
 
     const tunnelDim = inTunnel ? 0.18 : 1.0;
 

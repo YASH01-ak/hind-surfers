@@ -116,7 +116,13 @@ export default function App() {
   const [touchControlsEnabled, setTouchControlsEnabled] = useState(false);
   const [autoDayNight, setAutoDayNight] = useState(true);
   const [trainSpawnMode, setTrainSpawnMode] = useState<'favorite' | 'mix'>('favorite');
-  const [qualityMode, setQualityMode] = useState<'ultra' | 'smooth'>('ultra');
+  const [qualityMode, setQualityMode] = useState<'ultra' | 'smooth'>(() =>
+    typeof window !== 'undefined' &&
+    (Boolean(window.matchMedia?.('(pointer: coarse)').matches) ||
+      /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent))
+      ? 'smooth'
+      : 'ultra'
+  );
 
   // Selection phase rule: NEVER spawn or show train models in the main gameplay area during selection.
   useEffect(() => {
@@ -131,6 +137,7 @@ export default function App() {
     if (!mount) return;
 
     const renderer = new GameRenderer(mount);
+    setQualityMode(renderer.qualityMode);
 
     const engine = new GameEngine(
       renderer,
@@ -515,13 +522,13 @@ export default function App() {
 
   return (
     <div
-      className="relative w-screen h-screen overflow-hidden select-none touch-none bg-slate-950 font-['Baloo_2'] text-white"
+      className="relative w-screen h-screen overflow-hidden select-none bg-slate-950 font-['Baloo_2'] text-white"
       onPointerDown={handlePointerDown}
       onPointerMove={handlePointerMove}
       onPointerUp={handlePointerUp}
     >
       {/* Live 3D WebGL Canvas Mount + 2D FX Overlay */}
-      <div ref={mountRef} className="absolute inset-0 w-full h-full" />
+      <div ref={mountRef} className="absolute inset-0 w-full h-full touch-none" />
       <canvas ref={fxCanvasRef} className="absolute inset-0 w-full h-full block pointer-events-none" />
 
       {/* Active Gameplay HUD */}
@@ -806,11 +813,11 @@ export default function App() {
           {activeDrawer && (
             <aside
               key={charVersion}
-              className="pointer-events-auto fixed z-30 right-3 left-3 bottom-24 sm:left-auto sm:right-5 sm:top-20 sm:bottom-24 sm:w-[390px] rounded-3xl flex flex-col overflow-hidden shadow-2xl border border-amber-300/35"
+              className="pointer-events-auto fixed z-30 right-3 left-3 top-16 bottom-24 max-h-[calc(100dvh-10rem)] sm:max-h-none sm:left-auto sm:right-5 sm:top-20 sm:bottom-24 sm:w-[390px] min-h-0 rounded-3xl flex flex-col overflow-hidden shadow-2xl border border-amber-300/35"
               style={{ background: 'rgba(11, 13, 25, 0.94)' }}
             >
               {/* Drawer Header */}
-              <div className="flex items-center justify-between px-4 py-3 border-b border-slate-700/80">
+              <div className="shrink-0 flex items-center justify-between px-4 py-3 border-b border-slate-700/80">
                 <div className="flex items-center gap-2">
                   {activeDrawer === 'characters' && <Users className="w-4 h-4 text-yellow-400" />}
                   {activeDrawer === 'trains' && <TrainFront className="w-4 h-4 text-sky-400" />}
@@ -831,7 +838,10 @@ export default function App() {
               </div>
 
               {/* Drawer Scrollable Content */}
-              <div className="flex-1 overflow-y-auto p-3 space-y-2">
+              <div
+                className="flex-1 min-h-0 overflow-y-auto touch-pan-y overscroll-contain p-3 pb-5 space-y-2"
+                style={{ WebkitOverflowScrolling: 'touch' }}
+              >
                 {activeDrawer === 'characters' &&
                   CHARACTERS.map((char) => {
                     const isEquipped = selectedCharacter.id === char.id;
@@ -1284,7 +1294,10 @@ export default function App() {
               </span>
             </div>
 
-            <div className="overflow-y-auto space-y-3 flex-1 pr-1">
+            <div
+              className="overflow-y-auto min-h-0 touch-pan-y overscroll-contain space-y-3 flex-1 pr-1"
+              style={{ WebkitOverflowScrolling: 'touch' }}
+            >
               {upgrades.map((upg) => {
                 const cost =
                   upg.id === 'hoverboard_item'
@@ -1453,7 +1466,10 @@ export default function App() {
               </div>
             </div>
 
-            <div className="overflow-y-auto space-y-2.5 flex-1 pr-1 mb-4">
+            <div
+              className="overflow-y-auto min-h-0 touch-pan-y overscroll-contain space-y-2.5 flex-1 pr-1 mb-4"
+              style={{ WebkitOverflowScrolling: 'touch' }}
+            >
               {awards.map((a) => (
                 <div
                   key={a.id}
