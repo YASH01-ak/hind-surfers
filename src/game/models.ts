@@ -85,13 +85,14 @@ export function createSharedMaterials(tex: ProceduralTextures): SharedMaterials 
   });
 
   const concrete = new THREE.MeshStandardMaterial({
+    color: 0x8d97a6,
     map: tex.concreteColor,
     bumpMap: tex.concreteBump,
     bumpScale: 0.04,
     normalMap: tex.concreteNormal,
     normalScale: new THREE.Vector2(0.75, 0.75),
-    roughness: 0.86,
-    metalness: 0.05
+    roughness: 0.88,
+    metalness: 0.06
   });
 
   const windshield = new THREE.MeshPhysicalMaterial({
@@ -874,7 +875,7 @@ export function createTunnelGroup(mats: SharedMaterials): THREE.Group {
   const radius = 7.1;
 
   const wallMat = new THREE.MeshStandardMaterial({
-    color: 0x1a1f2a,
+    color: 0x0d111a,
     normalMap: mats.concrete.normalMap,
     normalScale: new THREE.Vector2(0.85, 0.85),
     roughness: 0.86,
@@ -894,7 +895,7 @@ export function createTunnelGroup(mats: SharedMaterials): THREE.Group {
 
   // Monumental concrete entrance & exit portal facades
   const portalMat = new THREE.MeshStandardMaterial({
-    color: 0x2a3140,
+    color: 0x1b2230,
     normalMap: mats.concrete.normalMap,
     roughness: 0.82,
     metalness: 0.22

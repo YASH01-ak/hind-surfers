@@ -218,7 +218,7 @@ export class GameRenderer {
 
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.08;
+    this.renderer.toneMappingExposure = 0.92;
     // Cap DPR at 1.5 for rock-solid 60 FPS on Retina/4K Chrome
     const dpr = this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, 1.5);
     this.renderer.setPixelRatio(dpr);
@@ -232,7 +232,7 @@ export class GameRenderer {
     this.mats = createSharedMaterials(this.textures);
 
     this.scene.background = this.textures.skyEquirect;
-    this.scene.fog = new THREE.FogExp2(0xe6c79c, 0.0095);
+    this.scene.fog = new THREE.FogExp2(0xd1ab78, 0.0085);
 
     // Lightweight translucent tint dome for seamless real-time Morning -> Day -> Sunset -> Cyberpunk Night sky transitions
     this.skyOverlayMat = new THREE.MeshBasicMaterial({
@@ -246,9 +246,10 @@ export class GameRenderer {
     this.skyOverlayDome = new THREE.Mesh(new THREE.SphereGeometry(235, 16, 12), this.skyOverlayMat);
     this.scene.add(this.skyOverlayDome);
 
-    // Studio IBL reflections via RoomEnvironment on every device
+    // Studio IBL reflections via RoomEnvironment (dialed back to keep deep blacks & rich contrast on mobile)
     const pmremGenerator = new THREE.PMREMGenerator(this.renderer);
     this.scene.environment = pmremGenerator.fromScene(new RoomEnvironment(), 0.04).texture;
+    this.scene.environmentIntensity = 0.42;
     pmremGenerator.dispose();
 
     this.camera = new THREE.PerspectiveCamera(56, this.W / Math.max(1, this.H), 0.2, 260);
@@ -256,10 +257,10 @@ export class GameRenderer {
     this.camera.lookAt(0, 1.9, -18);
 
     // Warm / Cool 3-point lighting rig (tight 1024 shadow frustum for Chrome 60 FPS)
-    this.hemiLight = new THREE.HemisphereLight(0x93c5fd, 0x785a3a, 1.05);
+    this.hemiLight = new THREE.HemisphereLight(0x7aaef5, 0x4f3822, 0.56);
     this.scene.add(this.hemiLight);
 
-    this.sunLight = new THREE.DirectionalLight(0xffe8b0, 3.0);
+    this.sunLight = new THREE.DirectionalLight(0xffe0a3, 2.35);
     this.sunLight.position.set(16, 22, -26);
     this.sunLight.target.position.set(0, 0, -14);
     this.sunLight.castShadow = !this.isSoftwareGl;
@@ -274,7 +275,7 @@ export class GameRenderer {
     this.sunLight.shadow.normalBias = 0.03;
     this.scene.add(this.sunLight, this.sunLight.target);
 
-    this.rimLight = new THREE.DirectionalLight(0x7ca2de, 0.78);
+    this.rimLight = new THREE.DirectionalLight(0x6c93d1, 0.42);
     this.rimLight.position.set(-14, 10, 16);
     this.scene.add(this.rimLight);
 
@@ -354,9 +355,9 @@ export class GameRenderer {
         this.composer.addPass(new RenderPass(this.scene, this.camera));
         this.bloomPass = new UnrealBloomPass(
           new THREE.Vector2(Math.max(1, Math.floor(this.W / 4)), Math.max(1, Math.floor(this.H / 4))),
-          0.26,
-          0.44,
-          0.86
+          0.18,
+          0.38,
+          1.05
         );
         this.composer.addPass(this.bloomPass);
         this.composer.addPass(new OutputPass());
@@ -690,7 +691,7 @@ export class GameRenderer {
     this.currentWeatherId = w.id;
 
     this.scene.background = this.getSkyTexture(w);
-    this.renderer.toneMappingExposure = w.exposure;
+    this.renderer.toneMappingExposure = w.exposure * 0.86;
     if (this.scene.fog instanceof THREE.FogExp2) {
       this.scene.fog.color.setHex(w.fogHex);
       this.scene.fog.density = w.fogDensity;
@@ -705,8 +706,8 @@ export class GameRenderer {
     this.rainbowArc.visible = w.id === 'rainbow_mist';
     this.auroraGroup.visible = w.id === 'aurora_borealis';
 
-    this.outerGroundMat.color.setHex(w.groundHex);
-    this.ballastMat.color.setHex(w.ballastHex);
+    this.outerGroundMat.color.setHex(w.groundHex).multiplyScalar(0.72);
+    this.ballastMat.color.setHex(w.ballastHex).multiplyScalar(0.64);
     this.ballastMat.roughness = w.ballastRoughness;
 
     this.mats.brushedSteel.roughness = w.wetRails ? 0.12 : 0.28;
@@ -1084,16 +1085,16 @@ export class GameRenderer {
       this.oheMasts[i].position.z = z;
     }
 
-    // 4. Scroll Station + Two Frequent Detailed Tunnels
-    const stZ = 24 - (((worldDist + 38) % WORLD_CYCLE) + WORLD_CYCLE) % WORLD_CYCLE;
+    // 4. Scroll Station + Two Frequent Detailed Tunnels (approach from -Z and pass BEHIND camera toward +Z)
+    const stZ = 36 - (((38 - worldDist) % WORLD_CYCLE) + WORLD_CYCLE) % WORLD_CYCLE;
     this.stationGroup.position.z = stZ;
     let inTunnel = false;
     let tunnelNearZ = -999;
     const offsets = [95, 155];
     for (let i = 0; i < this.tunnelGroups.length; i++) {
-      const tz = 24 - (((worldDist + offsets[i]) % WORLD_CYCLE) + WORLD_CYCLE) % WORLD_CYCLE;
+      const tz = 36 - (((offsets[i] - worldDist) % WORLD_CYCLE) + WORLD_CYCLE) % WORLD_CYCLE;
       this.tunnelGroups[i].position.z = tz;
-      if (tz > -22 && tz < 22) {
+      if (tz > -21 && tz < 21) {
         inTunnel = true;
         tunnelNearZ = tz;
       }
@@ -1108,7 +1109,7 @@ export class GameRenderer {
 
     // Smooth camera tunnel transition blend & internal dynamic tunnel point light
     this.tunnelCamBlend = THREE.MathUtils.damp(this.tunnelCamBlend, inTunnel ? 1 : 0, 5.2, dt);
-    this.tunnelLight.intensity = THREE.MathUtils.damp(this.tunnelLight.intensity, inTunnel ? 26 : 0, 7, dt);
+    this.tunnelLight.intensity = THREE.MathUtils.damp(this.tunnelLight.intensity, inTunnel ? 28 : 0, 7, dt);
     if (inTunnel) {
       this.tunnelLight.position.set(px * LANE_WIDTH * 0.4, 5.0, Math.sin(t * 8) * 1.2 - 3);
       this.tunnelLight.color.setHex(Math.abs(tunnelNearZ) % 12 < 6 ? 0x38bdf8 : 0xfbbf24);
@@ -1124,20 +1125,20 @@ export class GameRenderer {
       this.sunDisc.position.set(Math.cos(sunAngle) * 58, 8 + Math.max(-18, elevation * 38), -195);
       if (elevation > 0.35) {
         _sunColor.copy(_dayColor);
-        cycleDim = 1.06;
+        cycleDim = 0.94;
         nightGlow = 0;
         this.skyOverlayMat.opacity = 0;
       } else if (elevation > 0) {
         const k = elevation / 0.35;
         _sunColor.copy(_sunriseColor).lerp(_dayColor, k);
-        cycleDim = 0.7 + k * 0.36;
+        cycleDim = 0.68 + k * 0.26;
         nightGlow = (1 - k) * 0.45;
         this.skyOverlayMat.color.copy(_skyMorning);
         this.skyOverlayMat.opacity = (1 - k) * 0.36;
       } else if (elevation > -0.3) {
         const k = (-elevation) / 0.3;
         _sunColor.copy(_sunsetColor).lerp(_nightColor, k);
-        cycleDim = 0.65 - k * 0.34;
+        cycleDim = 0.64 - k * 0.34;
         nightGlow = 0.45 + k * 0.5;
         this.skyOverlayMat.color.copy(_skySunset).lerp(_skyNight, k);
         this.skyOverlayMat.opacity = 0.38 + k * 0.44;
@@ -1186,7 +1187,7 @@ export class GameRenderer {
       (chaserBeam.material as THREE.MeshBasicMaterial).opacity = THREE.MathUtils.lerp(0.08, 0.42, neonFactor);
     }
 
-    const tunnelDim = inTunnel ? 0.24 : 1.0;
+    const tunnelDim = inTunnel ? 0.18 : 1.0;
 
     // Thunderstorm dynamic lightning flashes
     if (theme.particleMode === 'thunder') {
