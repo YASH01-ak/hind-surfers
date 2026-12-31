@@ -867,30 +867,30 @@ export const DIFFICULTIES: Record<string, Difficulty> = {
   easy: {
     id: 'easy',
     name: 'Metro',
-    speedBase: 16,
-    speedMax: 28,
-    accel: 0.0028,
-    trainSpeed: 6,
+    speedBase: 17,
+    speedMax: 30,
+    accel: 0.0036,
+    trainSpeed: 8,
     multi: 1.0,
-    desc: 'Relaxed dodging'
+    desc: 'Fast dodging'
   },
   normal: {
     id: 'normal',
     name: 'Express',
-    speedBase: 19,
-    speedMax: 35,
-    accel: 0.0044,
-    trainSpeed: 10,
+    speedBase: 21,
+    speedMax: 39,
+    accel: 0.0056,
+    trainSpeed: 12,
     multi: 1.25,
-    desc: 'Classic railway rush'
+    desc: 'Hard barricade rush'
   },
   hard: {
     id: 'hard',
     name: 'Hypertrain',
-    speedBase: 23,
-    speedMax: 44,
-    accel: 0.0068,
-    trainSpeed: 15,
+    speedBase: 25,
+    speedMax: 48,
+    accel: 0.008,
+    trainSpeed: 18,
     multi: 1.65,
     desc: 'Extreme speed reflexes'
   }

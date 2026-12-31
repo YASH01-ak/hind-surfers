@@ -391,12 +391,21 @@ export class GameEngine {
     const selectedCfg = TRAINS.find((t) => t.id === this.selectedTrainId) || TRAINS[0];
     this.objs.push({
       t: 'train',
-      l: Math.random() < 0.5 ? -1 : 1,
-      z: 34,
+      l: 1,
+      z: 42,
       len: 12 * selectedCfg.lengthFactor,
       trainId: selectedCfg.id,
       speedBonus: this.difficulty.trainSpeed * (selectedCfg.speedRating / 7)
     });
+    // Immediate opening barricade gauntlet so action feels packed & hard right from second 1
+    this.objs.push({ t: 'low', l: 0, z: 26, len: 0.8 });
+    this.objs.push({ t: 'high', l: 1, z: 26, len: 0.8 });
+    this.objs.push({ t: 'low', l: -1, z: 44, len: 0.8 });
+    this.objs.push({ t: 'high', l: 0, z: 44, len: 0.8 });
+    this.objs.push({ t: 'low', l: -1, z: 58, len: 0.8 });
+    this.objs.push({ t: 'low', l: 0, z: 58, len: 0.8 });
+    this.objs.push({ t: 'high', l: 1, z: 58, len: 0.8 });
+    this.spawnTimer = 2.2;
     this.firstTrainSpawned = true;
     sounds.playTrainHorn();
 
@@ -453,10 +462,11 @@ export class GameEngine {
         : ['city_metro', 'double_decker'];
     const levelPool = TRAINS.filter((t) => allowedIds.includes(t.id));
 
-    const trainChance = Math.min(0.6, 0.4 + (this.level - 1) * 0.05);
+    // High-density barricade + train wave pacing (hard & thrilling, always solvable!)
+    const trainChance = Math.min(0.46, 0.3 + (this.level - 1) * 0.04);
     const forceFirstTrain = !this.firstTrainSpawned;
     if (forceFirstTrain || r < trainChance) {
-      const twinChance = Math.min(0.7, 0.36 + (this.level - 1) * 0.08);
+      const twinChance = Math.min(0.75, 0.42 + (this.level - 1) * 0.08);
       const trainCount = !forceFirstTrain && Math.random() < twinChance ? 2 : 1;
       const selectedCfg = TRAINS.find((t) => t.id === this.selectedTrainId) || TRAINS[0];
       for (let i = 0; i < trainCount; i++) {
@@ -474,35 +484,81 @@ export class GameEngine {
           z,
           len,
           trainId: picked.id,
-          speedBonus: this.difficulty.trainSpeed * (Math.random() < 0.65 ? 1 : 0) * (picked.speedRating / 7) * (1 + (this.level - 1) * 0.08)
+          speedBonus: this.difficulty.trainSpeed * (Math.random() < 0.72 ? 1 : 0) * (picked.speedRating / 7) * (1 + (this.level - 1) * 0.09)
         });
         if (Math.random() < 0.32) sounds.playTrainHorn();
       }
-      if (trainCount === 1 && this.level >= 2 && Math.random() < 0.48) {
-        // Higher-level combo: oncoming train + adjacent barrier!
-        this.objs.push({ t: 'low', l: L[1], z: z + 2, len: 0.8 });
-        this.spawnCoinArc(L[1], z - 1.5);
-      } else if (trainCount === 1 && Math.random() < 0.8) {
-        this.spawnCoinLine(L[1], z, 6);
+      if (trainCount === 1) {
+        // Pair every solo train with dense jump/slide barricades on BOTH adjacent lanes!
+        const b1: 'low' | 'high' = Math.random() < 0.58 ? 'low' : 'high';
+        const b2: 'low' | 'high' = Math.random() < 0.5 ? 'low' : 'high';
+        this.objs.push({ t: b1, l: L[1], z: z + 1.5, len: 0.8 });
+        if (Math.random() < 0.85) {
+          this.objs.push({ t: b2, l: L[2], z: z + (Math.random() < 0.5 ? 0 : 5.5), len: 0.8 });
+        }
+        if (b1 === 'low') this.spawnCoinArc(L[1], z - 2.0);
+        else this.spawnCoinLine(L[1], z, 5);
+      } else {
+        // Twin trains: guard the 3rd lane with a jumpable or slideable barricade 80% of the time!
+        if (Math.random() < 0.8) {
+          const bType: 'low' | 'high' = Math.random() < 0.55 ? 'low' : 'high';
+          this.objs.push({ t: bType, l: L[2], z: z + 1.5, len: 0.8 });
+          if (bType === 'low') this.spawnCoinArc(L[2], z - 2.0);
+        } else {
+          this.spawnCoinLine(L[2], z, 5);
+        }
       }
-    } else if (r < 0.56) {
-      const barrierCount = Math.random() < 0.45 ? 2 : 1;
+    } else if (r < 0.68) {
+      // Heavy Low Barricade Gauntlet (double/triple jumpable wall + staggered follow-up row!)
+      const barrierCount = Math.random() < 0.65 ? 3 : 2;
       for (let i = 0; i < barrierCount; i++) {
         this.objs.push({ t: 'low', l: L[i], z, len: 0.8 });
       }
-      this.spawnCoinArc(L[0], z - 3.6);
-      this.spawnCoinLine(L[2], z, 5);
-    } else if (r < 0.7) {
-      [-1, 0, 1].forEach((l) => {
-        if (Math.random() < 0.85) this.objs.push({ t: 'high', l, z, len: 0.8 });
-      });
-    } else if (r < 0.82) {
-      const sigCount = Math.random() < 0.45 ? 2 : 1;
+      this.spawnCoinArc(L[0], z - 3.4);
+      if (Math.random() < 0.78) {
+        const z2 = z + 11.5;
+        const mixType: 'low' | 'high' = Math.random() < 0.55 ? 'high' : 'low';
+        this.objs.push({ t: mixType, l: L[0], z: z2, len: 0.8 });
+        this.objs.push({ t: Math.random() < 0.5 ? 'low' : 'high', l: L[1], z: z2, len: 0.8 });
+        if (Math.random() < 0.65) {
+          this.objs.push({ t: mixType, l: L[2], z: z2, len: 0.8 });
+        }
+        maxLen = Math.max(maxLen, 12);
+      } else {
+        this.spawnCoinLine(L[2], z + 2, 4);
+      }
+    } else if (r < 0.83) {
+      // Overhead Slide Barricade Wall (all 3 lanes blocked high/mixed + optional follow-up barrier!)
+      const allHigh = Math.random() < 0.55;
+      if (allHigh) {
+        [-1, 0, 1].forEach((l) => this.objs.push({ t: 'high', l, z, len: 0.8 }));
+      } else {
+        this.objs.push({ t: 'high', l: L[0], z, len: 0.8 });
+        this.objs.push({ t: 'high', l: L[1], z, len: 0.8 });
+        this.objs.push({ t: 'low', l: L[2], z, len: 0.8 });
+      }
+      if (Math.random() < 0.72) {
+        const z2 = z + 11.0;
+        this.objs.push({ t: 'low', l: L[0], z: z2, len: 0.8 });
+        this.objs.push({ t: 'low', l: L[1], z: z2, len: 0.8 });
+        if (Math.random() < 0.55) {
+          this.objs.push({ t: 'high', l: L[2], z: z2, len: 0.8 });
+        }
+        maxLen = Math.max(maxLen, 11.5);
+      }
+    } else if (r < 0.91) {
+      // Hard Slalom: Signal posts + mixed jump/slide barricades across all 3 lanes!
+      const sigCount = Math.random() < 0.55 ? 2 : 1;
       for (let i = 0; i < sigCount; i++) {
         this.objs.push({ t: 'signal', l: L[i], z, len: 0.75 });
       }
-      this.spawnCoinLine(L[2], z, 6);
-    } else if (r < 0.87) {
+      this.objs.push({ t: Math.random() < 0.55 ? 'low' : 'high', l: L[2], z, len: 0.8 });
+      if (sigCount === 1) {
+        this.objs.push({ t: 'low', l: L[1], z: z + 5.5, len: 0.8 });
+        maxLen = Math.max(maxLen, 6);
+      }
+      this.spawnCoinLine(L[2], z + 2, 4);
+    } else if (r < 0.945) {
       const pTypes: Array<{ type: 'magnet' | 'multiplier' | 'boots' | 'jetpack' | 'shield'; icon: string; color: string }> = [
         { type: 'magnet', icon: '🧲', color: '#ff9933' },
         { type: 'multiplier', icon: '🪙', color: '#f59e0b' },
@@ -512,21 +568,26 @@ export class GameEngine {
       ];
       const pChoice = pTypes[Math.floor(Math.random() * pTypes.length)];
       this.objs.push({ t: 'powerup', pType: pChoice.type, icon: pChoice.icon, color: pChoice.color, l: L[0], z, len: 0.8 });
-      this.spawnCoinLine(L[0], z + 3, 5);
-    } else if (r < 0.92) {
+      this.objs.push({ t: 'low', l: L[1], z, len: 0.8 });
+      this.objs.push({ t: 'high', l: L[2], z, len: 0.8 });
+      this.spawnCoinLine(L[0], z + 3, 4);
+    } else if (r < 0.97) {
       this.objs.push({ t: 'mystery', l: L[0], z, len: 0.9, icon: '🎁', color: '#facc15' });
-      this.spawnCoinLine(L[1], z, 5);
-    } else if (r < 0.96) {
+      this.objs.push({ t: 'high', l: L[1], z, len: 0.8 });
+      this.objs.push({ t: 'low', l: L[2], z, len: 0.8 });
+    } else if (r < 0.985) {
       this.objs.push({ t: 'spring', l: L[0], z, len: 0.95 });
+      this.objs.push({ t: 'low', l: L[1], z, len: 0.8 });
+      this.objs.push({ t: 'low', l: L[2], z, len: 0.8 });
       this.spawnCoinArc(L[0], z + 2);
-      this.spawnCoinLine(L[2], z, 5);
     } else {
       this.objs.push({ t: 'diamond', l: L[0], z, len: 0.8, y: 0.45 });
-      this.spawnCoinLine(L[1], z, 5);
+      this.objs.push({ t: 'high', l: L[1], z, len: 0.8 });
+      this.objs.push({ t: 'low', l: L[2], z, len: 0.8 });
     }
 
-    const levelPace = Math.max(0.68, 1 - (this.level - 1) * 0.07);
-    this.spawnTimer = (this.speed * 0.94 + 7.2 + Math.random() * 5.0) * levelPace + maxLen;
+    const levelPace = Math.max(0.58, 1 - (this.level - 1) * 0.08);
+    this.spawnTimer = (this.speed * 0.56 + 3.0 + Math.random() * 2.6) * levelPace + maxLen;
   }
 
   spawnCoinLine(lane: number, startZ: number, count: number) {
