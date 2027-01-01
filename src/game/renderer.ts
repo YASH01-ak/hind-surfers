@@ -4,10 +4,12 @@ import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
-import { Character, GameObject, TrainId, WeatherConfig, WeatherId } from './types';
+import { Character, GameObject, GraphicsPreset, TrainId, WeatherConfig, WeatherId, WorldZoneConfig, WorldZoneId } from './types';
 import { CHARACTERS } from './constants';
-import { createProceduralTextures, ProceduralTextures } from './textures';
+import { getZoneForLevel } from './worldZones';
+import { createProceduralTextures, paintStationNameBoard, ProceduralTextures } from './textures';
 import { Fallback2DRenderer } from './fallback2d';
+import { createAtmosphericSkyMaterial, createOceanWaterMaterial } from './shaders';
 import {
   createBuildingGroup,
   createChaserRig,
@@ -19,6 +21,7 @@ import {
   createOHEMastGroup,
   createPlayerRig,
   createPowerupGroup,
+  createRoadsidePropGroup,
   createSharedMaterials,
   createSignalGroup,
   createSpringPadGroup,
@@ -64,6 +67,14 @@ const _skySunset = new THREE.Color(0xd96b43);
 const _skyMorning = new THREE.Color(0xffb86b);
 const _hemiDay = new THREE.Color();
 const _hemiNight = new THREE.Color(0x1e3a8a);
+const _zenithTmp = new THREE.Color();
+const _horizonTmp = new THREE.Color();
+const _groundTmp = new THREE.Color();
+const _sunDirTmp = new THREE.Vector3();
+const _cloudDay = new THREE.Color(0xffffff);
+const _cloudNight = new THREE.Color(0x475569);
+const _waterDeep = new THREE.Color();
+const _waterShallow = new THREE.Color();
 
 interface PooledParticle {
   mesh: THREE.Mesh;
@@ -118,6 +129,20 @@ export class GameRenderer {
 
   private mountainGroup!: THREE.Group;
   private outerGroundMat!: THREE.MeshStandardMaterial;
+  private outerGroundMesh!: THREE.Mesh;
+  private waterMesh!: THREE.Mesh;
+  private waterShaderMat!: THREE.ShaderMaterial;
+  private viaductRailGroup!: THREE.Group;
+  private cloudGroup!: THREE.Group;
+  private cloudMat!: THREE.MeshBasicMaterial;
+  private distantSkylineGroup!: THREE.Group;
+  private roadsideProps: Array<{
+    zBase: number;
+    left: Record<WorldZoneConfig['foliageKind'], THREE.Group>;
+    right: Record<WorldZoneConfig['foliageKind'], THREE.Group>;
+  }> = [];
+  private activeZoneId: WorldZoneId | '' = '';
+  private currentZone: WorldZoneConfig = getZoneForLevel(1);
   private ballastMat!: THREE.MeshStandardMaterial;
   private stationGroup!: THREE.Group;
   private tunnelGroups: THREE.Group[] = [];
@@ -130,10 +155,14 @@ export class GameRenderer {
     typeof window !== 'undefined' &&
     (Boolean(window.matchMedia?.('(pointer: coarse)').matches) ||
       /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent));
-  public qualityMode: 'ultra' | 'smooth' = 'ultra';
+  public qualityMode: GraphicsPreset = 'high';
+  private adaptiveDprScale = 1.0;
+  private smoothFps = 60;
+  private fpsCheckTimer = 0;
+  private baseTargetDpr = 1.5;
   private aliveSet = new Set<GameObject>();
-  private skyOverlayDome!: THREE.Mesh;
-  private skyOverlayMat!: THREE.MeshBasicMaterial;
+  private skyDome!: THREE.Mesh;
+  private skyShaderMat!: THREE.ShaderMaterial;
 
   private textures!: ProceduralTextures;
   private mats!: SharedMaterials;
@@ -222,17 +251,15 @@ export class GameRenderer {
 
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 0.92;
-    // Start phones in crisp, lag-free direct mode (finer pixels via DPR up to 2.0, zero multi-pass bloom lag!)
-    this.qualityMode = this.isMobile ? 'smooth' : 'ultra';
-    const dpr = this.isSoftwareGl
-      ? 1
-      : this.isMobile
-      ? Math.min(window.devicePixelRatio || 1, 2.0)
-      : Math.min(window.devicePixelRatio || 1, 1.75);
+    this.renderer.toneMappingExposure = 0.94;
+    // Intelligently auto-select optimal preset based on device hardware (PC & Mobile)
+    this.qualityMode = this.detectDefaultPreset();
+    const dpr = this.computePresetDpr(this.qualityMode);
+    this.baseTargetDpr = dpr;
     this.renderer.setPixelRatio(dpr);
     this.renderer.setSize(this.W, this.H, false);
-    this.renderer.shadowMap.enabled = !this.isSoftwareGl && this.qualityMode === 'ultra';
+    this.renderer.shadowMap.enabled =
+      !this.isSoftwareGl && (this.qualityMode === 'high' || this.qualityMode === 'ultra');
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 
     this.scene = new THREE.Scene();
@@ -242,39 +269,36 @@ export class GameRenderer {
     this.mats = createSharedMaterials(this.textures);
 
     this.scene.background = this.textures.skyEquirect;
-    this.scene.fog = new THREE.FogExp2(0xd1ab78, 0.0085);
+    this.scene.fog = new THREE.FogExp2(0xd1ab78, 0.0078);
 
-    // Lightweight translucent tint dome for seamless real-time Morning -> Day -> Sunset -> Cyberpunk Night sky transitions
-    this.skyOverlayMat = new THREE.MeshBasicMaterial({
-      color: 0x07091e,
-      side: THREE.BackSide,
-      transparent: true,
-      opacity: 0,
-      depthWrite: false,
-      fog: false
-    });
-    this.skyOverlayDome = new THREE.Mesh(new THREE.SphereGeometry(235, 16, 12), this.skyOverlayMat);
-    this.scene.add(this.skyOverlayDome);
+    // Physically inspired Rayleigh + Mie atmospheric scattering sky dome
+    this.skyShaderMat = createAtmosphericSkyMaterial();
+    this.skyDome = new THREE.Mesh(new THREE.SphereGeometry(245, 24, 16), this.skyShaderMat);
+    this.skyDome.frustumCulled = false;
+    this.scene.add(this.skyDome);
 
-    // Studio IBL reflections via RoomEnvironment (dialed back to keep deep blacks & rich contrast on mobile)
+    // Studio IBL reflections via RoomEnvironment for realistic PBR metals, glass & rails
     const pmremGenerator = new THREE.PMREMGenerator(this.renderer);
     this.scene.environment = pmremGenerator.fromScene(new RoomEnvironment(), 0.04).texture;
-    this.scene.environmentIntensity = 0.42;
+    this.scene.environmentIntensity = this.qualityMode === 'ultra' ? 0.56 : 0.44;
     pmremGenerator.dispose();
 
-    this.camera = new THREE.PerspectiveCamera(56, this.W / Math.max(1, this.H), 0.2, 260);
+    this.camera = new THREE.PerspectiveCamera(56, this.W / Math.max(1, this.H), 0.2, this.getFarForPreset(this.qualityMode));
     this.camera.position.set(0, 5.2, 9.2);
     this.camera.lookAt(0, 1.9, -18);
 
-    // Warm / Cool 3-point lighting rig (tight 1024 shadow frustum for Chrome 60 FPS)
-    this.hemiLight = new THREE.HemisphereLight(0x7aaef5, 0x4f3822, 0.56);
+    // Natural 3-point atmospheric lighting rig (warm sunlight, sky-ground hemisphere bounce, subtle cool rim)
+    this.hemiLight = new THREE.HemisphereLight(0x88b8f8, 0x563f2a, 0.62);
     this.scene.add(this.hemiLight);
 
-    this.sunLight = new THREE.DirectionalLight(0xffe0a3, 2.35);
+    this.sunLight = new THREE.DirectionalLight(0xffe4b0, 2.35);
     this.sunLight.position.set(16, 22, -26);
     this.sunLight.target.position.set(0, 0, -14);
-    this.sunLight.castShadow = !this.isSoftwareGl && this.qualityMode === 'ultra';
-    this.sunLight.shadow.mapSize.set(1024, 1024);
+    this.sunLight.castShadow =
+      !this.isSoftwareGl && (this.qualityMode === 'high' || this.qualityMode === 'ultra');
+    const initShadowRes = this.qualityMode === 'ultra' ? 2048 : 1024;
+    this.sunLight.shadow.mapSize.set(initShadowRes, initShadowRes);
+    this.sunLight.shadow.radius = 2.4;
     this.sunLight.shadow.camera.near = 4;
     this.sunLight.shadow.camera.far = 68;
     this.sunLight.shadow.camera.left = -16;
@@ -356,7 +380,7 @@ export class GameRenderer {
     this.scene.add(this.chaserRig.group);
     this.scene.add(this.particleGroup);
 
-    // Post-processing Bloom on desktop/non-mobile (direct hardware AA render on phones = massive FPS gain & sharper pixels!)
+    // Subtle post-processing bloom on desktop Ultra (high threshold 1.12 keeps light focus completely clean!)
     if (!this.isSoftwareGl && !this.isMobile) {
       try {
         this.composer = new EffectComposer(this.renderer);
@@ -365,9 +389,9 @@ export class GameRenderer {
         this.composer.addPass(new RenderPass(this.scene, this.camera));
         this.bloomPass = new UnrealBloomPass(
           new THREE.Vector2(Math.max(1, Math.floor(this.W / 4)), Math.max(1, Math.floor(this.H / 4))),
-          0.18,
-          0.38,
-          1.05
+          0.11,
+          0.32,
+          1.12
         );
         this.composer.addPass(this.bloomPass);
         this.composer.addPass(new OutputPass());
@@ -381,19 +405,80 @@ export class GameRenderer {
     }
   }
 
-  public setQualityMode(mode: 'ultra' | 'smooth') {
+  private detectDefaultPreset(): GraphicsPreset {
+    try {
+      const saved = localStorage.getItem('hs_graphics_preset') as GraphicsPreset | null;
+      if (saved === 'low' || saved === 'medium' || saved === 'high' || saved === 'ultra') {
+        return saved;
+      }
+    } catch {
+      // ignore storage failure
+    }
+    if (this.isSoftwareGl) return 'low';
+    const cores = typeof navigator !== 'undefined' ? navigator.hardwareConcurrency || 4 : 4;
+    const mem = typeof navigator !== 'undefined' ? (navigator as unknown as { deviceMemory?: number }).deviceMemory || 4 : 4;
+    if (this.isMobile) {
+      return cores >= 6 && mem >= 6 ? 'high' : 'medium';
+    }
+    return cores >= 6 && mem >= 8 ? 'ultra' : 'high';
+  }
+
+  private computePresetDpr(mode: GraphicsPreset): number {
+    if (this.isSoftwareGl) return 1;
+    const dpr = typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1;
+    if (mode === 'low') return Math.min(dpr, 1.0);
+    if (mode === 'medium') return Math.min(dpr, this.isMobile ? 1.25 : 1.35);
+    if (mode === 'high') return Math.min(dpr, this.isMobile ? 1.5 : 1.6);
+    return Math.min(dpr, this.isMobile ? 1.75 : 2.0);
+  }
+
+  private getFarForPreset(mode: GraphicsPreset): number {
+    if (mode === 'low') return 185;
+    if (mode === 'medium') return 225;
+    if (mode === 'high') return 255;
+    return 275;
+  }
+
+  public setQualityMode(mode: GraphicsPreset) {
     this.qualityMode = mode;
+    this.adaptiveDprScale = 1.0;
+    this.fpsCheckTimer = 0;
+    try {
+      localStorage.setItem('hs_graphics_preset', mode);
+    } catch {
+      // ignore
+    }
     if (this.fallback || !this.renderer) return;
     if (this.isSoftwareGl) return;
-    // Crisp high-density pixels in smooth mode (no heavy bloom/shadow passes) for ultra-sharp lag-free play
-    const targetDpr =
-      mode === 'smooth'
-        ? Math.min(window.devicePixelRatio || 1, 2.0)
-        : Math.min(window.devicePixelRatio || 1, this.isMobile ? 1.5 : 1.75);
+
+    const targetDpr = this.computePresetDpr(mode);
+    this.baseTargetDpr = targetDpr;
     this.renderer.setPixelRatio(targetDpr);
     this.renderer.setSize(this.W, this.H, false);
-    this.renderer.shadowMap.enabled = mode === 'ultra' && !this.isMobile;
-    this.sunLight.castShadow = mode === 'ultra' && !this.isMobile;
+
+    const shadowsOn = mode === 'high' || mode === 'ultra';
+    this.renderer.shadowMap.enabled = shadowsOn;
+    this.sunLight.castShadow = shadowsOn;
+    if (shadowsOn) {
+      const sRes = mode === 'ultra' ? (this.isMobile ? 1024 : 2048) : 1024;
+      if (this.sunLight.shadow.mapSize.x !== sRes) {
+        this.sunLight.shadow.map?.dispose();
+        this.sunLight.shadow.map = null;
+        this.sunLight.shadow.mapSize.set(sRes, sRes);
+      }
+      this.sunLight.shadow.needsUpdate = true;
+    }
+
+    this.scene.environmentIntensity = mode === 'ultra' ? 0.56 : mode === 'high' ? 0.46 : mode === 'medium' ? 0.36 : 0.25;
+    this.camera.far = this.getFarForPreset(mode);
+    this.camera.updateProjectionMatrix();
+
+    if (this.waterShaderMat) {
+      this.waterShaderMat.uniforms.uDetailScale.value = mode === 'low' ? 0.0 : mode === 'medium' ? 0.5 : 1.0;
+    }
+    if (this.skyShaderMat) {
+      this.skyShaderMat.uniforms.uCloudOpacity.value = mode === 'low' ? 0.14 : 0.3;
+    }
     if (this.composer) {
       this.composer.setPixelRatio(targetDpr);
       this.composer.setSize(this.W, this.H);
@@ -411,93 +496,207 @@ export class GameRenderer {
   }
 
   private buildEnvironment() {
+    // Huge open-world textured terrain extending far to the horizon
     this.outerGroundMat = new THREE.MeshStandardMaterial({
-      color: 0x5c5340,
+      color: 0x5c6840,
+      map: this.textures.terrainColor,
+      normalMap: this.textures.terrainNormal,
+      normalScale: new THREE.Vector2(0.85, 0.85),
       roughness: 0.94,
       metalness: 0.02
     });
-    const outerGround = new THREE.Mesh(
-      new THREE.PlaneGeometry(190, TRACK_LEN + 110),
+    this.outerGroundMesh = new THREE.Mesh(
+      new THREE.PlaneGeometry(420, TRACK_LEN + 180),
       this.outerGroundMat
     );
-    outerGround.rotation.x = -Math.PI / 2;
-    outerGround.position.set(0, -0.22, -TRACK_LEN / 2 + 25);
-    outerGround.receiveShadow = true;
-    this.scene.add(outerGround);
+    this.outerGroundMesh.rotation.x = -Math.PI / 2;
+    this.outerGroundMesh.position.set(0, -0.26, -TRACK_LEN / 2 + 25);
+    this.outerGroundMesh.receiveShadow = true;
+    this.scene.add(this.outerGroundMesh);
 
-    // Distant Layered Mountain Range
+    // Realistic Animated Ocean / Harbour Water surface with Fresnel reflections & shoreline foam
+    this.waterShaderMat = createOceanWaterMaterial();
+    this.waterShaderMat.uniforms.uDetailScale.value =
+      this.qualityMode === 'low' ? 0.0 : this.qualityMode === 'medium' ? 0.5 : 1.0;
+    this.waterMesh = new THREE.Mesh(
+      new THREE.PlaneGeometry(420, TRACK_LEN + 180, 48, 36),
+      this.waterShaderMat
+    );
+    this.waterMesh.rotation.x = -Math.PI / 2;
+    this.waterMesh.position.set(0, -0.35, -TRACK_LEN / 2 + 25);
+    this.waterMesh.visible = false;
+    this.scene.add(this.waterMesh);
+
+    // Distant Layered Mountain Range extending across the full open horizon
     this.mountainGroup = new THREE.Group();
-    const peakMat = new THREE.MeshStandardMaterial({ color: 0x3b3554, roughness: 0.95, metalness: 0.05 });
+    const peakMat = new THREE.MeshStandardMaterial({ color: 0x475a6e, roughness: 0.95, metalness: 0.05 });
     const snowCapMat = new THREE.MeshStandardMaterial({ color: 0xf1f5f9, roughness: 0.78, metalness: 0.05 });
-    for (let i = 0; i < 14; i++) {
-      const px = -105 + i * 16 + ((i * 7) % 5) * 1.4;
-      const h = 24 + ((i * 13) % 7) * 5.2;
-      const r = 14 + ((i * 5) % 4) * 3.5;
+    for (let i = 0; i < 20; i++) {
+      const px = -165 + i * 17.5 + ((i * 7) % 5) * 1.4;
+      const h = 24 + ((i * 13) % 7) * 6.0;
+      const r = 16 + ((i * 5) % 4) * 4.2;
       const peak = new THREE.Mesh(new THREE.ConeGeometry(r, h, 5), peakMat);
-      peak.position.set(px, h * 0.42 - 3, -155 - (i % 3) * 14);
+      peak.position.set(px, h * 0.42 - 4, -172 - (i % 3) * 16);
       peak.rotation.y = i * 0.7;
       this.mountainGroup.add(peak);
 
       const cap = new THREE.Mesh(new THREE.ConeGeometry(r * 0.36, h * 0.36, 5), snowCapMat);
-      cap.position.set(px, h * 0.42 - 3 + h * 0.33, -155 - (i % 3) * 14);
+      cap.position.set(px, h * 0.42 - 4 + h * 0.33, -172 - (i % 3) * 16);
       cap.rotation.y = i * 0.7;
       cap.name = 'snowCap';
       this.mountainGroup.add(cap);
     }
     this.scene.add(this.mountainGroup);
 
+    // Open-World Distant City Skyline Silhouettes (depth layer behind trackside buildings)
+    this.distantSkylineGroup = new THREE.Group();
+    const skylineMat = new THREE.MeshStandardMaterial({ color: 0x4c5f7a, roughness: 0.65, metalness: 0.35 });
+    for (let i = 0; i < 22; i++) {
+      const sx = -125 + i * 12 + (i % 3) * 2.5;
+      if (Math.abs(sx) < 16) continue;
+      const sh = 14 + ((i * 17) % 9) * 4.8;
+      const sw = 5.5 + (i % 4) * 2.4;
+      const tower = new THREE.Mesh(new THREE.BoxGeometry(sw, sh, sw * 0.8), skylineMat);
+      tower.position.set(sx, sh / 2 - 1, -138 - (i % 3) * 18);
+      this.distantSkylineGroup.add(tower);
+      if (i % 4 === 0) {
+        const beacon = new THREE.Mesh(new THREE.SphereGeometry(0.45, 6, 6), this.mats.tailLight);
+        beacon.position.set(sx, sh, -138 - (i % 3) * 18);
+        this.distantSkylineGroup.add(beacon);
+      }
+    }
+    this.scene.add(this.distantSkylineGroup);
+
+    // Volumetric Moving Cloud Clusters in the Upper Sky (dynamically tinted by sunlight/sunset/night!)
+    this.cloudGroup = new THREE.Group();
+    this.cloudMat = new THREE.MeshBasicMaterial({
+      color: 0xffffff,
+      transparent: true,
+      opacity: 0.44,
+      depthWrite: false,
+      fog: true
+    });
+    for (let i = 0; i < 14; i++) {
+      const cl = new THREE.Group();
+      const puffs = 3 + (i % 2);
+      for (let p = 0; p < puffs; p++) {
+        const puff = new THREE.Mesh(new THREE.SphereGeometry(6 + (p % 2) * 3.2, 8, 6), this.cloudMat);
+        puff.scale.set(2.2, 0.52, 1.1);
+        puff.position.set((p - 1.2) * 7.5, (p % 2) * 1.4, (p % 3) * 2.2);
+        cl.add(puff);
+      }
+      cl.position.set(-130 + ((i * 29) % 260), 34 + (i % 4) * 7, -85 - (i % 5) * 22);
+      cl.userData.speed = 1.4 + (i % 4) * 0.65;
+      this.cloudGroup.add(cl);
+    }
+    this.scene.add(this.cloudGroup);
+
     // Gravel ballast bed with full PBR normal + bump + roughness maps
     this.ballastMat = new THREE.MeshStandardMaterial({
       map: this.textures.ballastColor,
       bumpMap: this.textures.ballastBump,
-      bumpScale: 0.14,
+      bumpScale: 0.16,
       normalMap: this.textures.ballastNormal,
-      normalScale: new THREE.Vector2(1.05, 1.05),
+      normalScale: new THREE.Vector2(1.15, 1.15),
       roughnessMap: this.textures.ballastRough,
       roughness: 0.94,
       metalness: 0.04
     });
-    const ballastMesh = new THREE.Mesh(new THREE.BoxGeometry(11.6, 0.24, TRACK_LEN), this.ballastMat);
-    ballastMesh.position.set(0, -0.11, -TRACK_LEN / 2 + 22);
+    const ballastMesh = new THREE.Mesh(new THREE.BoxGeometry(11.8, 0.28, TRACK_LEN), this.ballastMat);
+    ballastMesh.position.set(0, -0.12, -TRACK_LEN / 2 + 22);
     ballastMesh.receiveShadow = true;
     this.scene.add(ballastMesh);
 
+    // Concrete Embankment Curbs & Dynamic Bridge Viaduct Railings
+    this.viaductRailGroup = new THREE.Group();
     for (const side of [-1, 1]) {
-      const curb = new THREE.Mesh(new THREE.BoxGeometry(0.45, 0.36, TRACK_LEN), this.mats.concrete);
-      curb.position.set(side * 6.0, -0.05, -TRACK_LEN / 2 + 22);
+      const curb = new THREE.Mesh(new THREE.BoxGeometry(0.55, 0.46, TRACK_LEN), this.mats.concrete);
+      curb.position.set(side * 6.08, -0.02, -TRACK_LEN / 2 + 22);
       curb.receiveShadow = true;
       this.scene.add(curb);
+
+      const bridgeParapet = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.95, TRACK_LEN), this.mats.jerseyConcreteMat);
+      bridgeParapet.position.set(side * 6.32, 0.56, -TRACK_LEN / 2 + 22);
+      this.viaductRailGroup.add(bridgeParapet);
+      const topRail = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.1, TRACK_LEN), this.mats.brushedSteel);
+      topRail.position.set(side * 6.32, 1.24, -TRACK_LEN / 2 + 22);
+      this.viaductRailGroup.add(topRail);
     }
+    this.viaductRailGroup.visible = false;
+    this.scene.add(this.viaductRailGroup);
 
     // Instanced concrete sleepers
-    const sleeperGeo = new THREE.BoxGeometry(10.2, 0.14, 0.42);
+    const sleeperGeo = new THREE.BoxGeometry(10.4, 0.16, 0.46);
     this.sleepersMesh = new THREE.InstancedMesh(sleeperGeo, this.mats.concrete, SLEEPER_COUNT);
     this.sleepersMesh.receiveShadow = true;
     this.sleepersMesh.frustumCulled = false;
     this.scene.add(this.sleepersMesh);
 
-    // Metallic rails + overhead catenary wires for all 3 lanes
-    const railGeo = new THREE.BoxGeometry(0.14, 0.18, TRACK_LEN);
-    const wireGeo = new THREE.BoxGeometry(0.035, 0.035, TRACK_LEN);
+    // Profiled Real-World I-Beam Steel Rails (dark rusted base + web + shiny brushed steel rail head)
+    // + Twin 25kV AC Overhead Catenary Wires (contact wire + upper messenger wire!)
+    const railBaseGeo = new THREE.BoxGeometry(0.24, 0.05, TRACK_LEN);
+    const railWebGeo = new THREE.BoxGeometry(0.08, 0.12, TRACK_LEN);
+    const railHeadGeo = new THREE.BoxGeometry(0.13, 0.07, TRACK_LEN);
+    const wireGeo = new THREE.BoxGeometry(0.032, 0.032, TRACK_LEN);
     for (const lane of [-1, 0, 1]) {
       const lx = lane * LANE_WIDTH;
       for (const ro of [-0.74, 0.74]) {
-        const rail = new THREE.Mesh(railGeo, this.mats.brushedSteel);
-        rail.position.set(lx + ro, 0.14, -TRACK_LEN / 2 + 22);
-        rail.receiveShadow = true;
-        this.scene.add(rail);
+        const rx = lx + ro;
+        const rBase = new THREE.Mesh(railBaseGeo, this.mats.rustedSteel);
+        rBase.position.set(rx, 0.09, -TRACK_LEN / 2 + 22);
+        this.scene.add(rBase);
+
+        const rWeb = new THREE.Mesh(railWebGeo, this.mats.rustedSteel);
+        rWeb.position.set(rx, 0.15, -TRACK_LEN / 2 + 22);
+        this.scene.add(rWeb);
+
+        const rHead = new THREE.Mesh(railHeadGeo, this.mats.brushedSteel);
+        rHead.position.set(rx, 0.21, -TRACK_LEN / 2 + 22);
+        rHead.receiveShadow = true;
+        this.scene.add(rHead);
       }
-      const wire = new THREE.Mesh(wireGeo, this.mats.darkSteel);
-      wire.position.set(lx, 5.2, -TRACK_LEN / 2 + 22);
-      this.scene.add(wire);
+      // Contact wire (pantograph contact level)
+      const contactWire = new THREE.Mesh(wireGeo, this.mats.darkSteel);
+      contactWire.position.set(lx, 5.1, -TRACK_LEN / 2 + 22);
+      this.scene.add(contactWire);
+      // Higher catenary messenger wire
+      const messengerWire = new THREE.Mesh(wireGeo, this.mats.darkSteel);
+      messengerWire.position.set(lx, 5.75, -TRACK_LEN / 2 + 22);
+      this.scene.add(messengerWire);
     }
 
-    // Overhead OHE Masts
+    // Overhead 25kV OHE Catenary Portals
     for (let i = 0; i < OHE_COUNT; i++) {
       const mast = createOHEMastGroup(this.mats);
       mast.position.z = -i * OHE_SPACING;
       this.scene.add(mast);
       this.oheMasts.push(mast);
+    }
+
+    // Open-World Roadside Flora & City Lamps (swapped dynamically per biome!)
+    const PROP_PAIRS = 10;
+    const kinds: Array<WorldZoneConfig['foliageKind']> = ['broadleaf', 'palm', 'cactus', 'pine', 'city_light'];
+    for (let i = 0; i < PROP_PAIRS; i++) {
+      const zBase = -i * 15.5;
+      const leftMap = {} as Record<WorldZoneConfig['foliageKind'], THREE.Group>;
+      const rightMap = {} as Record<WorldZoneConfig['foliageKind'], THREE.Group>;
+      for (const kind of kinds) {
+        const lObj = createRoadsidePropGroup(kind, this.mats);
+        lObj.position.set(-8.6 - (i % 2) * 1.4, 0, zBase);
+        lObj.visible = kind === 'broadleaf';
+        lObj.scale.setScalar(0.85 + (i % 3) * 0.14);
+        this.scene.add(lObj);
+        leftMap[kind] = lObj;
+
+        const rObj = createRoadsidePropGroup(kind, this.mats);
+        rObj.position.set(8.6 + ((i + 1) % 2) * 1.4, 0, zBase);
+        rObj.rotation.y = Math.PI;
+        rObj.visible = kind === 'broadleaf';
+        rObj.scale.setScalar(0.85 + ((i + 1) % 3) * 0.14);
+        this.scene.add(rObj);
+        rightMap[kind] = rObj;
+      }
+      this.roadsideProps.push({ zBase, left: leftMap, right: rightMap });
     }
 
     // Trackside cityscape buildings
@@ -722,8 +921,15 @@ export class GameRenderer {
     this.rainbowArc.visible = w.id === 'rainbow_mist';
     this.auroraGroup.visible = w.id === 'aurora_borealis';
 
-    this.outerGroundMat.color.setHex(w.groundHex).multiplyScalar(0.72);
-    this.ballastMat.color.setHex(w.ballastHex).multiplyScalar(0.64);
+    const isClearWeather =
+      w.id === 'sunny_day' || w.id === 'rainbow_mist' || w.id === 'cherry_blossom' || w.id === 'autumn_leaves';
+    if (isClearWeather && this.currentZone) {
+      this.outerGroundMat.color.setHex(this.currentZone.groundHex).multiplyScalar(0.82);
+      this.ballastMat.color.setHex(this.currentZone.ballastHex).multiplyScalar(0.72);
+    } else {
+      this.outerGroundMat.color.setHex(w.groundHex).multiplyScalar(0.72);
+      this.ballastMat.color.setHex(w.ballastHex).multiplyScalar(0.64);
+    }
     this.ballastMat.roughness = w.ballastRoughness;
 
     this.mats.brushedSteel.roughness = w.wetRails ? 0.12 : 0.28;
@@ -731,18 +937,21 @@ export class GameRenderer {
 
     this.mountainGroup.children.forEach((ch) => {
       if (ch.name === 'snowCap') {
-        ch.visible = w.id === 'arctic_blizzard' || w.id === 'winter_fog';
+        ch.visible = w.id === 'arctic_blizzard' || w.id === 'winter_fog' || Boolean(this.currentZone?.snowCaps);
       } else {
-        ((ch as THREE.Mesh).material as THREE.MeshStandardMaterial).color.setHex(w.buildingPalette[0]);
+        ((ch as THREE.Mesh).material as THREE.MeshStandardMaterial).color.setHex(
+          isClearWeather && this.currentZone ? this.currentZone.mountainHex : w.buildingPalette[0]
+        );
       }
     });
 
+    const activePalette = isClearWeather && this.currentZone ? this.currentZone.buildingPalette : w.buildingPalette;
     for (const row of this.buildingRows) {
       for (const bldg of [row.left, row.right]) {
         const wallMat = bldg.userData.wallMat as THREE.MeshStandardMaterial | undefined;
         if (wallMat) {
           const idx = (wallMat.userData.paletteIndex as number) || 0;
-          wallMat.color.setHex(w.buildingPalette[idx % w.buildingPalette.length]);
+          wallMat.color.setHex(activePalette[idx % activePalette.length]);
         }
       }
     }
@@ -839,11 +1048,8 @@ export class GameRenderer {
     }
     this.camera.aspect = this.W / Math.max(1, this.H);
     this.camera.updateProjectionMatrix();
-    const targetDpr = this.isSoftwareGl
-      ? 1
-      : this.qualityMode === 'smooth'
-      ? Math.min(window.devicePixelRatio || 1, 2.0)
-      : Math.min(window.devicePixelRatio || 1, this.isMobile ? 1.5 : 1.75);
+    const targetDpr = this.computePresetDpr(this.qualityMode) * this.adaptiveDprScale;
+    this.baseTargetDpr = this.computePresetDpr(this.qualityMode);
     this.renderer.setPixelRatio(targetDpr);
     this.renderer.setSize(this.W, this.H, false);
     if (this.composer) {
@@ -987,9 +1193,78 @@ export class GameRenderer {
     }
   }
 
+  private applyZone(zone: WorldZoneConfig) {
+    if (this.activeZoneId === zone.id) return;
+    this.activeZoneId = zone.id;
+    this.currentZone = zone;
+
+    // Repaint the iconic yellow Indian Railways concrete station board for this real-world region!
+    const boardCanvas = this.textures.stationNameBoard.image as HTMLCanvasElement;
+    if (boardCanvas) {
+      paintStationNameBoard(
+        boardCanvas,
+        zone.name,
+        zone.hindiName,
+        zone.stationCode === 'SML' ? 'MSL 2205M' : zone.stationCode === 'JSM' ? 'MSL 225M' : zone.stationCode === 'RN' ? 'MSL 11M' : zone.stationCode === 'CSMT' ? 'MSL 14M' : 'MSL 216M'
+      );
+      this.textures.stationNameBoard.needsUpdate = true;
+    }
+
+    // Show ocean water + concrete bridge viaduct railings + coastal wave ambience
+    this.waterMesh.visible = zone.waterVisible;
+    this.outerGroundMesh.visible = !zone.waterVisible;
+    this.viaductRailGroup.visible = zone.waterVisible;
+    sounds.setCoastalAmbience(zone.waterVisible);
+    if (this.waterShaderMat) {
+      _waterDeep.setHex(zone.waterHex).multiplyScalar(0.55);
+      _waterShallow.setHex(zone.waterHex).offsetHSL(-0.02, 0.08, 0.14);
+      this.waterShaderMat.uniforms.uDeepColor.value.copy(_waterDeep);
+      this.waterShaderMat.uniforms.uShallowColor.value.copy(_waterShallow);
+    }
+
+    // Update distant mountain silhouettes & snow caps
+    this.mountainGroup.children.forEach((ch) => {
+      if (ch.name === 'snowCap') {
+        ch.visible = zone.snowCaps;
+      } else {
+        ((ch as THREE.Mesh).material as THREE.MeshStandardMaterial).color.setHex(zone.mountainHex);
+      }
+    });
+
+    // Update distant skyline tint
+    this.distantSkylineGroup.children.forEach((ch) => {
+      if ((ch as THREE.Mesh).isMesh && (ch as THREE.Mesh).material !== this.mats.tailLight) {
+        ((ch as THREE.Mesh).material as THREE.MeshStandardMaterial).color.setHex(zone.skylineTint);
+      }
+    });
+
+    // Swap roadside biome flora & city streetlamps cleanly!
+    const kinds: Array<WorldZoneConfig['foliageKind']> = ['broadleaf', 'palm', 'cactus', 'pine', 'city_light'];
+    for (const pair of this.roadsideProps) {
+      for (const k of kinds) {
+        pair.left[k].visible = k === zone.foliageKind;
+        pair.right[k].visible = k === zone.foliageKind;
+      }
+    }
+
+    // Apply zone terrain, ballast & architectural palette
+    this.outerGroundMat.color.setHex(zone.groundHex).multiplyScalar(0.82);
+    this.ballastMat.color.setHex(zone.ballastHex).multiplyScalar(0.72);
+    for (const row of this.buildingRows) {
+      for (const bldg of [row.left, row.right]) {
+        const wallMat = bldg.userData.wallMat as THREE.MeshStandardMaterial | undefined;
+        if (wallMat) {
+          const idx = (wallMat.userData.paletteIndex as number) || 0;
+          wallMat.color.setHex(zone.buildingPalette[idx % zone.buildingPalette.length]);
+        }
+      }
+    }
+  }
+
   private getPoolKey(o: GameObject): string {
     if (o.t === 'train') return `train:${o.trainId || 'city_metro'}:${Math.round(o.len / 2) * 2}`;
     if (o.t === 'powerup') return `powerup:${o.pType || 'star'}`;
+    if (o.t === 'low' || o.t === 'high') return `${o.t}:v${(o.variant || 0) % 5}`;
     return o.t;
   }
 
@@ -1007,9 +1282,9 @@ export class GameRenderer {
       const roundedLen = Math.round(o.len / 2) * 2;
       group = createTrainGroup(tid, Math.max(8, roundedLen * Z_SCALE), this.textures, this.mats);
     } else if (o.t === 'low') {
-      group = createLowBarrierGroup(this.mats);
+      group = createLowBarrierGroup(this.mats, o.variant || 0);
     } else if (o.t === 'high') {
-      group = createHighBarrierGroup(this.mats);
+      group = createHighBarrierGroup(this.mats, o.variant || 0);
     } else if (o.t === 'signal') {
       group = createSignalGroup(this.mats);
     } else if (o.t === 'mystery') {
@@ -1065,6 +1340,7 @@ export class GameRenderer {
     hasShieldBubble: boolean;
     stumble?: number;
     showcaseTrainId?: TrainId | null;
+    zone?: WorldZoneConfig;
   }) {
     if (this.fallback) {
       this.fallback.renderFrame(params);
@@ -1073,22 +1349,38 @@ export class GameRenderer {
 
     const {
       dist, t, dt, speedRatio, px, jy, vy, sl, tilt, run, shake, chaserX, chaserDist, objs,
-      character, theme, hasShield, hasBoots, hasJetpack, hasShieldBubble, stumble = 0, showcaseTrainId
+      character, theme, hasShield, hasBoots, hasJetpack, hasShieldBubble, stumble = 0, showcaseTrainId, zone
     } = params;
 
     this.applyWeather(theme);
+    this.applyZone(zone || getZoneForLevel(1));
     this.setShowcaseTrain(showcaseTrainId || null);
 
     const worldDist = dist * 1.4;
 
-    // 1. Scroll ballast & rail UV textures
-    this.textures.ballastColor.offset.y = -(worldDist * 0.08) % 1;
-    this.textures.ballastBump.offset.y = this.textures.ballastColor.offset.y;
-    this.textures.ballastNormal.offset.y = this.textures.ballastColor.offset.y;
-    this.textures.ballastRough.offset.y = this.textures.ballastColor.offset.y;
-    this.textures.steelColor.offset.y = -(worldDist * 0.08) % 1;
-    this.textures.steelRough.offset.y = this.textures.steelColor.offset.y;
-    this.textures.steelNormal.offset.y = this.textures.steelColor.offset.y;
+    // 1. Scroll ballast, terrain, water & rail UV textures
+    const uvOffsetY = -(worldDist * 0.08) % 1;
+    this.textures.ballastColor.offset.y = uvOffsetY;
+    this.textures.ballastBump.offset.y = uvOffsetY;
+    this.textures.ballastNormal.offset.y = uvOffsetY;
+    this.textures.ballastRough.offset.y = uvOffsetY;
+    this.textures.steelColor.offset.y = uvOffsetY;
+    this.textures.steelRough.offset.y = uvOffsetY;
+    this.textures.steelNormal.offset.y = uvOffsetY;
+    this.textures.terrainColor.offset.y = -(worldDist * 0.032) % 1;
+    this.textures.terrainNormal.offset.y = this.textures.terrainColor.offset.y;
+    if (this.waterMesh.visible && this.waterShaderMat) {
+      this.waterShaderMat.uniforms.uTime.value = t;
+      this.waterShaderMat.uniforms.uScrollZ.value = -worldDist * 0.9;
+    }
+
+    // Drift volumetric upper-sky clouds smoothly
+    for (let ci = 0; ci < this.cloudGroup.children.length; ci++) {
+      const cl = this.cloudGroup.children[ci];
+      const spd = (cl.userData.speed as number) || 1.6;
+      cl.position.x += spd * dt;
+      if (cl.position.x > 160) cl.position.x = -160;
+    }
 
     // 2. Scroll concrete sleepers
     const sleeperShift = worldDist % SLEEPER_SPACING;
@@ -1140,43 +1432,54 @@ export class GameRenderer {
       this.tunnelLight.color.setHex(Math.abs(tunnelNearZ) % 12 < 6 ? 0x38bdf8 : 0xfbbf24);
     }
 
-    // Real-time Dynamic Day-to-Night Cycle (Morning -> Afternoon -> Sunset -> Cyberpunk Night)
+    // Real-time Atmospheric Scattering Day-to-Night Cycle (Morning -> Noon -> Golden Sunset -> Night)
     let cycleDim = 1.0;
     let nightGlow = 0.0;
+    let starStrength = 0.0;
     if (this.autoDayNight && !showcaseTrainId && (theme.id === 'sunny_day' || theme.id === 'rainbow_mist' || theme.id === 'cherry_blossom' || theme.id === 'autumn_leaves')) {
-      const phase = ((t * 0.012) % 1 + 1) % 1; // ~83s full cinematic cycle
+      const phase = ((t * 0.01) % 1 + 1) % 1; // smooth ~100s natural cycle
       const sunAngle = phase * Math.PI * 2;
       const elevation = Math.sin(sunAngle); // -1 night, 0 sunrise/sunset, +1 noon
-      this.sunDisc.position.set(Math.cos(sunAngle) * 58, 8 + Math.max(-18, elevation * 38), -195);
+      const sunX = Math.cos(sunAngle) * 58;
+      const sunY = 8 + Math.max(-18, elevation * 38);
+      this.sunDisc.position.set(sunX, sunY, -195);
+      _sunDirTmp.set(sunX, Math.max(-10, sunY), -195).normalize();
+
       if (elevation > 0.35) {
         _sunColor.copy(_dayColor);
-        cycleDim = 0.94;
+        _zenithTmp.set(theme.skyTop);
+        _horizonTmp.set(theme.skyHorizon);
+        cycleDim = 0.95;
         nightGlow = 0;
-        this.skyOverlayMat.opacity = 0;
+        starStrength = 0;
       } else if (elevation > 0) {
         const k = elevation / 0.35;
         _sunColor.copy(_sunriseColor).lerp(_dayColor, k);
-        cycleDim = 0.68 + k * 0.26;
-        nightGlow = (1 - k) * 0.45;
-        this.skyOverlayMat.color.copy(_skyMorning);
-        this.skyOverlayMat.opacity = (1 - k) * 0.36;
+        _zenithTmp.copy(_skyMorning).lerp(_color.set(theme.skyTop), k);
+        _horizonTmp.copy(_fogSunset).lerp(_color.set(theme.skyHorizon), k);
+        cycleDim = 0.72 + k * 0.23;
+        nightGlow = (1 - k) * 0.4;
+        starStrength = (1 - k) * 0.2;
       } else if (elevation > -0.3) {
         const k = (-elevation) / 0.3;
         _sunColor.copy(_sunsetColor).lerp(_nightColor, k);
-        cycleDim = 0.64 - k * 0.34;
-        nightGlow = 0.45 + k * 0.5;
-        this.skyOverlayMat.color.copy(_skySunset).lerp(_skyNight, k);
-        this.skyOverlayMat.opacity = 0.38 + k * 0.44;
+        _zenithTmp.copy(_skySunset).lerp(_skyNight, k);
+        _horizonTmp.copy(_fogSunset).lerp(_fogNight, k);
+        cycleDim = 0.68 - k * 0.32;
+        nightGlow = 0.42 + k * 0.52;
+        starStrength = k * 0.75;
       } else {
-        _sunColor.setHex(0x8ba8ff);
-        cycleDim = 0.32;
+        _sunColor.setHex(0x9ab4ff);
+        _zenithTmp.copy(_skyNight);
+        _horizonTmp.copy(_fogNight);
+        cycleDim = 0.38;
         nightGlow = 1.0;
-        this.skyOverlayMat.color.copy(_skyNight);
-        this.skyOverlayMat.opacity = 0.84;
+        starStrength = 0.95;
       }
+
       this.sunLight.color.copy(_sunColor);
       _hemiDay.setHex(theme.hemiSkyHex);
-      this.hemiLight.color.copy(_hemiDay).lerp(_hemiNight, nightGlow * 0.75);
+      this.hemiLight.color.copy(_hemiDay).lerp(_hemiNight, nightGlow * 0.72);
       if (this.scene.fog instanceof THREE.FogExp2) {
         _fogDay.setHex(theme.fogHex);
         if (elevation < 0 && elevation > -0.3) {
@@ -1188,7 +1491,10 @@ export class GameRenderer {
     } else {
       this.sunLight.color.setHex(theme.dirColorHex);
       this.sunDisc.position.set(12, 20, -195);
-      this.skyOverlayMat.opacity = 0;
+      _sunDirTmp.set(12, 20, -195).normalize();
+      _sunColor.setHex(theme.sunHex);
+      _zenithTmp.set(theme.skyTop);
+      _horizonTmp.set(theme.skyHorizon);
       const isDarkWeather =
         theme.id === 'neon_night' ||
         theme.id === 'blood_moon' ||
@@ -1196,11 +1502,41 @@ export class GameRenderer {
         theme.id === 'cosmic_starfall' ||
         theme.id === 'thunderstorm' ||
         theme.id === 'volcanic_ash';
-      nightGlow = isDarkWeather ? 0.95 : 0.15;
+      nightGlow = isDarkWeather ? 0.92 : Math.max(0.08, this.currentZone.nightBias * 0.8);
+      starStrength =
+        theme.id === 'cosmic_starfall' || theme.id === 'aurora_borealis' || theme.id === 'neon_night' || theme.id === 'blood_moon'
+          ? 0.95
+          : this.currentZone.nightBias * 0.45;
+    }
+
+    // Update live atmospheric scattering sky dome & realistic cloud lighting tint
+    if (this.skyShaderMat) {
+      _groundTmp.setHex(theme.hemiGroundHex);
+      this.skyShaderMat.uniforms.uZenith.value.copy(_zenithTmp);
+      this.skyShaderMat.uniforms.uHorizon.value.copy(_horizonTmp);
+      this.skyShaderMat.uniforms.uGround.value.copy(_groundTmp);
+      this.skyShaderMat.uniforms.uSunColor.value.copy(_sunColor);
+      this.skyShaderMat.uniforms.uSunDir.value.copy(_sunDirTmp);
+      this.skyShaderMat.uniforms.uTime.value = t;
+      this.skyShaderMat.uniforms.uNightFactor.value = nightGlow;
+      this.skyShaderMat.uniforms.uStarStrength.value = starStrength;
+    }
+    if (this.cloudMat) {
+      this.cloudMat.color.copy(_cloudDay).lerp(_sunColor, 0.25).lerp(_cloudNight, nightGlow * 0.65);
+    }
+    if (this.waterMesh.visible && this.waterShaderMat) {
+      this.waterShaderMat.uniforms.uSkyZenith.value.copy(_zenithTmp);
+      this.waterShaderMat.uniforms.uSkyHorizon.value.copy(_horizonTmp);
+      this.waterShaderMat.uniforms.uSunColor.value.copy(_sunColor);
+      this.waterShaderMat.uniforms.uSunDir.value.copy(_sunDirTmp);
+      if (this.scene.fog instanceof THREE.FogExp2) {
+        this.waterShaderMat.uniforms.uFogColor.value.copy(this.scene.fog.color);
+        this.waterShaderMat.uniforms.uFogDensity.value = this.scene.fog.density;
+      }
     }
 
     // Dynamically energize 2070 city neon signs, trims & windows at night or in dark weather
-    const neonFactor = Math.max(nightGlow, inTunnel ? 0.85 : 0);
+    const neonFactor = Math.max(nightGlow, inTunnel ? 0.85 : 0, this.currentZone.nightBias);
     this.mats.windowLit.emissiveIntensity = THREE.MathUtils.lerp(1.0, 3.3, neonFactor);
     this.mats.neonSign.emissiveIntensity = THREE.MathUtils.lerp(0.6, 2.8, neonFactor);
     this.mats.neonTrimCyan.emissiveIntensity = THREE.MathUtils.lerp(0.5, 3.0, neonFactor);
@@ -1222,8 +1558,9 @@ export class GameRenderer {
     }
     this.sunLight.intensity = theme.dirIntensity * cycleDim * tunnelDim + this.lightningFlash * 5.5;
 
-    // 5. Scroll buildings (hide when overlapping station or either tunnel)
+    // 5. Scroll buildings (hide when overlapping station, tunnels, or thinned for open-world vistas)
     const totalBldgSpan = BUILDING_PAIRS * BUILDING_SPACING;
+    const thinBuildings = this.currentZone.buildingOpacity < 0.7;
     for (let i = 0; i < BUILDING_PAIRS; i++) {
       const row = this.buildingRows[i];
       let z = 16 - ((i * BUILDING_SPACING - worldDist) % totalBldgSpan);
@@ -1231,7 +1568,7 @@ export class GameRenderer {
       if (z < -totalBldgSpan + 20) z += totalBldgSpan;
       row.left.position.z = z;
       row.right.position.z = z;
-      let hide = Math.abs(z - stZ) < 19;
+      let hide = Math.abs(z - stZ) < 24 || (thinBuildings && i % 3 !== 0);
       if (!hide) {
         for (let k = 0; k < this.tunnelGroups.length; k++) {
           if (Math.abs(z - this.tunnelGroups[k].position.z) < 23) {
@@ -1242,6 +1579,31 @@ export class GameRenderer {
       }
       row.left.visible = !hide;
       row.right.visible = !hide;
+    }
+
+    // 5b. Scroll open-world roadside biome props (trees, palms, cacti, pines, harbour city lamps)
+    const activeKind = this.currentZone.foliageKind;
+    const propRowSpan = this.roadsideProps.length * 15.5;
+    for (let i = 0; i < this.roadsideProps.length; i++) {
+      const pair = this.roadsideProps[i];
+      let z = 16 - ((i * 15.5 - worldDist) % propRowSpan);
+      if (z > 20) z -= propRowSpan;
+      if (z < -propRowSpan + 20) z += propRowSpan;
+      let hide = Math.abs(z - stZ) < 24;
+      if (!hide) {
+        for (let k = 0; k < this.tunnelGroups.length; k++) {
+          if (Math.abs(z - this.tunnelGroups[k].position.z) < 23) {
+            hide = true;
+            break;
+          }
+        }
+      }
+      const lObj = pair.left[activeKind];
+      const rObj = pair.right[activeKind];
+      lObj.position.z = z;
+      rObj.position.z = z;
+      lObj.visible = !hide;
+      rObj.visible = !hide;
     }
 
     // 6. Scroll rocks & grass
@@ -1278,10 +1640,6 @@ export class GameRenderer {
       if (scWheels) {
         const spin = worldDist * 2.6;
         for (let wi = 0; wi < scWheels.length; wi++) scWheels[wi].rotation.x = spin;
-      }
-      const scBeam = this.showcaseGroup.userData.headlightBeam as THREE.Mesh | undefined;
-      if (scBeam) {
-        (scBeam.material as THREE.MeshBasicMaterial).opacity = THREE.MathUtils.lerp(0.18, 0.42, neonFactor);
       }
       const steam = this.showcaseGroup.userData.steamPuffs as THREE.Group | null;
       if (steam) {
@@ -1341,16 +1699,6 @@ export class GameRenderer {
         if (wheels && (o.speedBonus || 0) >= 0) {
           const rot = wheelSpinBase * (1 + (o.speedBonus || 0) * 0.08);
           for (let wi = 0; wi < wheels.length; wi++) wheels[wi].rotation.x = rot;
-        }
-        const beacon = ud.warningBeacon as THREE.Mesh | undefined;
-        if (beacon) {
-          const bMat = beacon.material as THREE.MeshBasicMaterial;
-          const intensity = inTunnel ? 0.56 : neonFactor > 0.5 ? 0.4 : (o.speedBonus || 0) > 0 ? 0.3 : 0.14;
-          bMat.opacity = intensity + 0.16 * (0.5 + 0.5 * Math.sin(t * 14 + o.z));
-        }
-        const beam = ud.headlightBeam as THREE.Mesh | undefined;
-        if (beam) {
-          (beam.material as THREE.MeshBasicMaterial).opacity = THREE.MathUtils.lerp(0.1, 0.48, neonFactor);
         }
         const steam = ud.steamPuffs as THREE.Group | null;
         if (steam) {
@@ -1598,27 +1946,56 @@ export class GameRenderer {
       posAttr.needsUpdate = true;
     }
 
-    // 11. Dynamic Cinematic Camera (smooth over-the-shoulder low-angle inside tunnels!)
+    // 11. Cinematic AAA Follow Camera (damped harmonic shake, natural banking roll, zero jitter!)
     const tb = this.tunnelCamBlend;
-    const targetFov = showcaseTrainId ? 48 : 54 + speedRatio * 9 + (hasJetpack ? 7 : 0) + tb * 5;
-    if (Math.abs(this.camera.fov - targetFov) > 0.05) {
-      this.camera.fov = THREE.MathUtils.damp(this.camera.fov, targetFov, 4, dt);
+    const targetFov = showcaseTrainId ? 48 : 54 + speedRatio * 8.5 + (hasJetpack ? 6.5 : 0) + tb * 4.5;
+    if (Math.abs(this.camera.fov - targetFov) > 0.08) {
+      this.camera.fov = THREE.MathUtils.damp(this.camera.fov, targetFov, 4.5, dt);
       this.camera.updateProjectionMatrix();
     }
-    const camTargetX = showcaseTrainId ? 4.4 : playerX * (0.58 + tb * 0.2) + tb * 0.85;
-    const camTargetY = showcaseTrainId ? 4.2 : THREE.MathUtils.lerp(5.1, 3.35, tb) + jy * 1.1;
-    const camTargetZ = showcaseTrainId ? 6.2 : THREE.MathUtils.lerp(9.2, 6.2, tb);
-    const shakeX = shake > 0 ? (Math.random() - 0.5) * 1.3 * shake : 0;
-    const shakeY = shake > 0 ? (Math.random() - 0.5) * 0.95 * shake : 0;
-    this.camera.position.x = THREE.MathUtils.damp(this.camera.position.x, camTargetX, 7, dt) + shakeX;
-    this.camera.position.y = THREE.MathUtils.damp(this.camera.position.y, camTargetY, 7, dt) + shakeY;
-    this.camera.position.z = THREE.MathUtils.damp(this.camera.position.z, camTargetZ, 7, dt);
+    const camTargetX = showcaseTrainId ? 4.4 : playerX * (0.56 + tb * 0.18) + tb * 0.72;
+    const camTargetY = showcaseTrainId ? 4.2 : THREE.MathUtils.lerp(5.05, 3.45, tb) + jy * 1.05;
+    const camTargetZ = showcaseTrainId ? 6.2 : THREE.MathUtils.lerp(9.15, 6.35, tb);
+    const shakeX = shake > 0.005 ? Math.sin(t * 42) * 0.55 * shake : 0;
+    const shakeY = shake > 0.005 ? Math.cos(t * 53) * 0.4 * shake : 0;
+    this.camera.position.x = THREE.MathUtils.damp(this.camera.position.x, camTargetX, 7.5, dt) + shakeX;
+    this.camera.position.y = THREE.MathUtils.damp(this.camera.position.y, camTargetY, 7.5, dt) + shakeY;
+    this.camera.position.z = THREE.MathUtils.damp(this.camera.position.z, camTargetZ, 7.5, dt);
     this.camera.lookAt(
-      showcaseTrainId ? 0 : playerX * (0.34 + tb * 0.25),
-      showcaseTrainId ? 1.85 : THREE.MathUtils.lerp(1.85, 1.55, tb) + jy * 0.55,
+      showcaseTrainId ? 0 : playerX * (0.34 + tb * 0.22),
+      showcaseTrainId ? 1.85 : THREE.MathUtils.lerp(1.85, 1.55, tb) + jy * 0.5,
       showcaseTrainId ? -9 : THREE.MathUtils.lerp(-18, -22, tb)
     );
-    this.camera.rotation.z = THREE.MathUtils.damp(this.camera.rotation.z, showcaseTrainId ? 0 : -tilt * 0.06, 8, dt);
+    this.camera.rotation.z = THREE.MathUtils.damp(this.camera.rotation.z, showcaseTrainId ? 0 : -tilt * 0.052, 8.5, dt);
+
+    // Adaptive Resolution Scaling for steady frame pacing on lower-end PCs & mobile devices
+    if (!this.isSoftwareGl && dt > 0.002 && dt < 0.25) {
+      const instFps = 1 / dt;
+      this.smoothFps = this.smoothFps * 0.94 + instFps * 0.06;
+      this.fpsCheckTimer += dt;
+      if (this.fpsCheckTimer >= 2.2) {
+        this.fpsCheckTimer = 0;
+        if (this.smoothFps < 38 && this.adaptiveDprScale > 0.72) {
+          this.adaptiveDprScale = Math.max(0.72, this.adaptiveDprScale - 0.1);
+          const nextDpr = Math.max(0.75, this.baseTargetDpr * this.adaptiveDprScale);
+          this.renderer.setPixelRatio(nextDpr);
+          this.renderer.setSize(this.W, this.H, false);
+          if (this.composer) {
+            this.composer.setPixelRatio(nextDpr);
+            this.composer.setSize(this.W, this.H);
+          }
+        } else if (this.smoothFps > 57 && this.adaptiveDprScale < 1.0) {
+          this.adaptiveDprScale = Math.min(1.0, this.adaptiveDprScale + 0.05);
+          const nextDpr = this.baseTargetDpr * this.adaptiveDprScale;
+          this.renderer.setPixelRatio(nextDpr);
+          this.renderer.setSize(this.W, this.H, false);
+          if (this.composer) {
+            this.composer.setPixelRatio(nextDpr);
+            this.composer.setSize(this.W, this.H);
+          }
+        }
+      }
+    }
 
     try {
       this.updateParticles(dt);
@@ -1658,7 +2035,10 @@ export class GameRenderer {
       this.mats.windshield, this.mats.headlight, this.mats.tailLight, this.mats.lanternEmissive,
       this.mats.lowHazard, this.mats.highHazard, this.mats.amberBeacon, this.mats.goldRim,
       this.mats.goldFace, this.mats.windowLit, this.mats.windowDark, this.mats.yellowSafety,
-      this.mats.woodBench, this.mats.neonSign, this.mats.neonTrimCyan, this.mats.neonTrimPink
+      this.mats.woodBench, this.mats.neonSign, this.mats.neonTrimCyan, this.mats.neonTrimPink,
+      this.mats.rustedSteel, this.mats.insulatorCeramic, this.mats.stationNameMat,
+      this.mats.stationClockMat, this.mats.platformKerbMat, this.mats.chaiAwningMat,
+      this.mats.boulderMat, this.mats.timberMat, this.mats.jerseyConcreteMat
     ]);
     group.traverse((child) => {
       if ((child as THREE.Mesh).isMesh) {
@@ -1710,6 +2090,11 @@ export class GameRenderer {
     this.sharedDebrisMat.dispose();
     for (const tex of this.skyCache.values()) tex.dispose();
     this.skyCache.clear();
+    this.skyDome?.geometry.dispose();
+    this.skyShaderMat?.dispose();
+    this.waterMesh?.geometry.dispose();
+    this.waterShaderMat?.dispose();
+    this.cloudMat?.dispose();
     this.mats.dispose();
     this.textures.dispose();
     if (this.composer) this.composer.dispose();

@@ -103,6 +103,8 @@ export type WeatherParticleMode =
 
 export type ThemeId = WeatherId;
 
+export type GraphicsPreset = 'low' | 'medium' | 'high' | 'ultra';
+
 export interface WeatherConfig {
   id: WeatherId;
   name: string;
@@ -185,6 +187,41 @@ export interface Mission {
   icon: string;
 }
 
+export type WorldZoneId =
+  | 'delhi_central'
+  | 'konkan_coast'
+  | 'thar_desert'
+  | 'himalayan_pass'
+  | 'mumbai_harbour';
+
+export interface WorldZoneConfig {
+  id: WorldZoneId;
+  levelMin: number;
+  name: string;
+  hindiName: string;
+  stationCode: string;
+  tagline: string;
+  bannerColor: string;
+  groundHex: number;
+  ballastHex: number;
+  fogTintHex: number;
+  hemiSkyHex: number;
+  hemiGroundHex: number;
+  dirTintHex: number;
+  waterVisible: boolean;
+  waterHex: number;
+  mountainHex: number;
+  snowCaps: boolean;
+  foliageKind: 'broadleaf' | 'palm' | 'cactus' | 'pine' | 'city_light';
+  buildingPalette: number[];
+  buildingOpacity: number; // lower = open vista with sparse landmarks
+  skylineTint: number;
+  accentHex: number;
+  nightBias: number; // 0 = day, 1 = night atmosphere boost
+  lowObstacleName: string;
+  highObstacleName: string;
+}
+
 export interface RunStats {
   distance: number;
   nearMisses: number;
@@ -195,6 +232,7 @@ export interface RunStats {
   flashAlpha: number;
   flashColor: string;
   level?: number;
+  zoneName?: string;
 }
 
 export type GameObjectType =
@@ -218,6 +256,7 @@ export interface GameObject {
   nm?: number; // near-miss already awarded
   pb?: number; // pass-by audio/shake triggered
   c?: number; // color variant
+  variant?: number; // level/zone-specific real-world obstacle variant (0..4)
   trainId?: TrainId;
   trainType?: string;
   speedBonus?: number;

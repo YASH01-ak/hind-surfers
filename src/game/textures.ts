@@ -30,6 +30,14 @@ export interface ProceduralTextures {
   snowflakeTex: THREE.CanvasTexture;
   trainSideWindows: THREE.CanvasTexture;
   stationBoard: THREE.CanvasTexture;
+  stationNameBoard: THREE.CanvasTexture;
+  stationClockTex: THREE.CanvasTexture;
+  platformKerbTex: THREE.CanvasTexture;
+  terrainColor: THREE.CanvasTexture;
+  terrainNormal: THREE.CanvasTexture;
+  headlightFlareTex: THREE.CanvasTexture;
+  waterNormalTex: THREE.CanvasTexture;
+  chaiAwningTex: THREE.CanvasTexture;
   lightBeamTex: THREE.CanvasTexture;
   neonSignTex: THREE.CanvasTexture;
   dispose: () => void;
@@ -591,6 +599,152 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
   neonSignTex.wrapS = THREE.ClampToEdgeWrapping;
   neonSignTex.wrapT = THREE.ClampToEdgeWrapping;
 
+  // 15. Iconic Indian Railways Yellow Concrete Station Nameboard
+  const [snC] = makeCanvas(512, 160);
+  paintStationNameBoard(snC, 'NEW DELHI CENTRAL', 'नई दिल्ली जंक्शन', 'MSL 216M');
+  const stationNameBoard = track(configureTexture(snC, true, maxAnisotropy, 1, 1));
+  stationNameBoard.wrapS = THREE.ClampToEdgeWrapping;
+  stationNameBoard.wrapT = THREE.ClampToEdgeWrapping;
+
+  // 16. Classic Hanging Station Analog Clock
+  const [clkC, clk] = makeCanvas(256, 256);
+  clk.fillStyle = '#0f172a';
+  clk.fillRect(0, 0, 256, 256);
+  clk.fillStyle = '#f8f5ec';
+  clk.beginPath();
+  clk.arc(128, 128, 114, 0, Math.PI * 2);
+  clk.fill();
+  clk.strokeStyle = '#1e293b';
+  clk.lineWidth = 10;
+  clk.stroke();
+  for (let i = 0; i < 12; i++) {
+    const a = (i / 12) * Math.PI * 2;
+    const inner = i % 3 === 0 ? 80 : 92;
+    clk.strokeStyle = '#0f172a';
+    clk.lineWidth = i % 3 === 0 ? 8 : 4;
+    clk.beginPath();
+    clk.moveTo(128 + Math.cos(a) * inner, 128 + Math.sin(a) * inner);
+    clk.lineTo(128 + Math.cos(a) * 105, 128 + Math.sin(a) * 105);
+    clk.stroke();
+  }
+  clk.strokeStyle = '#0f172a';
+  clk.lineWidth = 8;
+  clk.lineCap = 'round';
+  clk.beginPath();
+  clk.moveTo(128, 128);
+  clk.lineTo(128 - 44, 128 - 34);
+  clk.stroke();
+  clk.lineWidth = 6;
+  clk.beginPath();
+  clk.moveTo(128, 128);
+  clk.lineTo(128 + 56, 128 - 52);
+  clk.stroke();
+  clk.strokeStyle = '#dc2626';
+  clk.lineWidth = 3;
+  clk.beginPath();
+  clk.moveTo(128, 128);
+  clk.lineTo(128 + 68, 128 + 24);
+  clk.stroke();
+  clk.fillStyle = '#0f172a';
+  clk.beginPath();
+  clk.arc(128, 128, 9, 0, Math.PI * 2);
+  clk.fill();
+  const stationClockTex = track(configureTexture(clkC, true, maxAnisotropy, 1, 1));
+  stationClockTex.wrapS = THREE.ClampToEdgeWrapping;
+  stationClockTex.wrapT = THREE.ClampToEdgeWrapping;
+
+  // 17. Black & White Checkered Railway Platform Kerb
+  const [kbC, kb] = makeCanvas(256, 64);
+  for (let i = 0; i < 8; i++) {
+    kb.fillStyle = i % 2 === 0 ? '#f1f5f9' : '#1e293b';
+    kb.fillRect(i * 32, 0, 32, 64);
+  }
+  const rKb = seededRand(441);
+  for (let i = 0; i < 240; i++) {
+    kb.fillStyle = rKb() > 0.5 ? 'rgba(0,0,0,0.12)' : 'rgba(255,255,255,0.08)';
+    kb.fillRect(rKb() * 256, rKb() * 64, 4, 3);
+  }
+  const platformKerbTex = track(configureTexture(kbC, true, maxAnisotropy, 10, 1));
+
+  // 18. Detailed Open-World Terrain Color + Normal Map
+  const tSize = 256;
+  const [trColC, trCol] = makeCanvas(tSize, tSize);
+  const [trBmpC, trBmp] = makeCanvas(tSize, tSize);
+  const rTr = seededRand(6121);
+  trCol.fillStyle = '#c8c4bc';
+  trCol.fillRect(0, 0, tSize, tSize);
+  trBmp.fillStyle = '#808080';
+  trBmp.fillRect(0, 0, tSize, tSize);
+  for (let i = 0; i < 2600; i++) {
+    const x = rTr() * tSize;
+    const y = rTr() * tSize;
+    const sz = 2 + rTr() * 11;
+    const v = Math.floor(160 + (rTr() - 0.5) * 90);
+    trCol.fillStyle = `rgba(${v},${v},${v - 4},0.22)`;
+    trCol.beginPath();
+    trCol.ellipse(x, y, sz, sz * 0.65, rTr() * Math.PI, 0, Math.PI * 2);
+    trCol.fill();
+    const bv = Math.floor(70 + rTr() * 130);
+    trBmp.fillStyle = `rgba(${bv},${bv},${bv},0.3)`;
+    trBmp.beginPath();
+    trBmp.ellipse(x, y, sz, sz * 0.6, rTr() * Math.PI, 0, Math.PI * 2);
+    trBmp.fill();
+  }
+  const trNrmC = heightCanvasToNormalCanvas(trBmpC, 2.2);
+  const terrainColor = track(configureTexture(trColC, true, maxAnisotropy, 14, 18));
+  const terrainNormal = track(configureTexture(trNrmC, false, maxAnisotropy, 14, 18));
+
+  // 19. Soft Anamorphic Headlight Flare Sprite
+  const [flC, fl] = makeCanvas(128, 128);
+  const flG = fl.createRadialGradient(64, 64, 2, 64, 64, 62);
+  flG.addColorStop(0, 'rgba(255,255,255,1)');
+  flG.addColorStop(0.18, 'rgba(255,246,205,0.88)');
+  flG.addColorStop(0.45, 'rgba(255,214,130,0.28)');
+  flG.addColorStop(1, 'rgba(255,200,100,0)');
+  fl.fillStyle = flG;
+  fl.fillRect(0, 0, 128, 128);
+  const hStreak = fl.createLinearGradient(0, 64, 128, 64);
+  hStreak.addColorStop(0, 'rgba(255,255,255,0)');
+  hStreak.addColorStop(0.5, 'rgba(255,250,220,0.58)');
+  hStreak.addColorStop(1, 'rgba(255,255,255,0)');
+  fl.fillStyle = hStreak;
+  fl.fillRect(0, 58, 128, 12);
+  const headlightFlareTex = track(new THREE.CanvasTexture(flC));
+  headlightFlareTex.colorSpace = THREE.SRGBColorSpace;
+  headlightFlareTex.needsUpdate = true;
+
+  // 20. Ocean / Harbour Water Ripple Normal Map
+  const wSize = 256;
+  const [wBmpC, wBmp] = makeCanvas(wSize, wSize);
+  const rW = seededRand(9921);
+  wBmp.fillStyle = '#808080';
+  wBmp.fillRect(0, 0, wSize, wSize);
+  for (let i = 0; i < 420; i++) {
+    const wx = rW() * wSize;
+    const wy = rW() * wSize;
+    const wl = 16 + rW() * 44;
+    const wh = 2 + rW() * 6;
+    const v = Math.floor(80 + rW() * 115);
+    wBmp.fillStyle = `rgba(${v},${v},${v},0.35)`;
+    for (const ox of [-wSize, 0, wSize]) {
+      wBmp.beginPath();
+      wBmp.ellipse(wx + ox, wy, wl, wh, 0, 0, Math.PI * 2);
+      wBmp.fill();
+    }
+  }
+  const wNrmC = heightCanvasToNormalCanvas(wBmpC, 2.4);
+  const waterNormalTex = track(configureTexture(wNrmC, false, maxAnisotropy, 12, 22));
+
+  // 21. Indian Railway Chai Stall Striped Awning
+  const [awC, aw] = makeCanvas(256, 128);
+  for (let i = 0; i < 8; i++) {
+    aw.fillStyle = i % 2 === 0 ? '#ea580c' : '#fef3c7';
+    aw.fillRect(i * 32, 0, 32, 128);
+  }
+  aw.fillStyle = 'rgba(0,0,0,0.18)';
+  aw.fillRect(0, 108, 256, 20);
+  const chaiAwningTex = track(configureTexture(awC, true, maxAnisotropy, 1, 1));
+
   return {
     ballastColor,
     ballastBump,
@@ -621,10 +775,67 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
     snowflakeTex,
     trainSideWindows,
     stationBoard,
+    stationNameBoard,
+    stationClockTex,
+    platformKerbTex,
+    terrainColor,
+    terrainNormal,
+    headlightFlareTex,
+    waterNormalTex,
+    chaiAwningTex,
     lightBeamTex,
     neonSignTex,
     dispose: () => {
       toDispose.forEach((t) => t.dispose());
     }
   };
+}
+
+/**
+ * Repaints the iconic Indian Railways yellow-and-black station nameboard canvas for any zone!
+ */
+export function paintStationNameBoard(
+  canvas: HTMLCanvasElement,
+  englishName: string,
+  hindiName: string,
+  elevation: string
+) {
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return;
+  const w = canvas.width;
+  const h = canvas.height;
+  // Classic Indian Railways golden-yellow concrete plaque
+  const grad = ctx.createLinearGradient(0, 0, 0, h);
+  grad.addColorStop(0, '#facc15');
+  grad.addColorStop(1, '#eab308');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, w, h);
+
+  // Subtle concrete grime & weathering near bottom
+  const grime = ctx.createLinearGradient(0, h * 0.65, 0, h);
+  grime.addColorStop(0, 'rgba(0,0,0,0)');
+  grime.addColorStop(1, 'rgba(60,40,10,0.2)');
+  ctx.fillStyle = grime;
+  ctx.fillRect(0, h * 0.65, w, h * 0.35);
+
+  // Crisp black outer border
+  ctx.strokeStyle = '#0f172a';
+  ctx.lineWidth = 10;
+  ctx.strokeRect(6, 6, w - 12, h - 12);
+
+  // Hindi station name
+  ctx.fillStyle = '#0f172a';
+  ctx.font = 'bold 34px "Baloo 2", system-ui, sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(hindiName, w / 2, 48);
+
+  // Bold English station name
+  ctx.font = '900 32px system-ui, sans-serif';
+  ctx.fillText(englishName, w / 2, 98);
+
+  // Bottom elevation bar
+  ctx.font = 'bold 16px system-ui, sans-serif';
+  ctx.fillStyle = '#1e293b';
+  ctx.fillText(`INDIAN RAILWAYS • ${elevation} ABOVE MSL`, w / 2, 134);
 }

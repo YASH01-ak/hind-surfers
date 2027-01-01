@@ -30,6 +30,7 @@ import {
   Award,
   Character,
   Difficulty,
+  GraphicsPreset,
   Mission,
   PowerupState,
   RunStats,
@@ -38,6 +39,7 @@ import {
   WeatherId
 } from './game/types';
 import { CharacterThumb, TrainLogo, TrainThumb, WeatherThumb } from './components/Thumbnails';
+import { getZoneForLevel } from './game/worldZones';
 
 type DrawerTab = 'characters' | 'trains' | 'weather' | null;
 
@@ -116,13 +118,7 @@ export default function App() {
   const [touchControlsEnabled, setTouchControlsEnabled] = useState(false);
   const [autoDayNight, setAutoDayNight] = useState(true);
   const [trainSpawnMode, setTrainSpawnMode] = useState<'favorite' | 'mix'>('favorite');
-  const [qualityMode, setQualityMode] = useState<'ultra' | 'smooth'>(() =>
-    typeof window !== 'undefined' &&
-    (Boolean(window.matchMedia?.('(pointer: coarse)').matches) ||
-      /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent))
-      ? 'smooth'
-      : 'ultra'
-  );
+  const [qualityMode, setQualityMode] = useState<GraphicsPreset>('high');
 
   // Selection phase rule: NEVER spawn or show train models in the main gameplay area during selection.
   useEffect(() => {
@@ -520,6 +516,7 @@ export default function App() {
   const anyModalOpen = showShop || showMissions || showAwards || showSettings;
   const activeWeather = WEATHERS[selectedWeather];
   const activeTrain = TRAINS.find((t) => t.id === selectedTrainId) || TRAINS[0];
+  const activeZone = getZoneForLevel(level);
 
   return (
     <div
@@ -556,6 +553,21 @@ export default function App() {
                   <span className="text-[11px] font-bold text-cyan-300 uppercase">LVL</span>
                   <span className="font-titan text-base sm:text-lg text-cyan-100 tabular-nums">
                     {level}
+                  </span>
+                </div>
+
+                <div
+                  className="hidden sm:flex items-center gap-2 px-3 py-1.5 rounded-full bg-slate-950/90 border shadow-lg"
+                  style={{ borderColor: `${activeZone.bannerColor}aa` }}
+                >
+                  <span
+                    className="text-[10px] font-extrabold px-1.5 py-0.5 rounded bg-slate-900/90 tracking-wider"
+                    style={{ color: activeZone.bannerColor }}
+                  >
+                    {activeZone.stationCode}
+                  </span>
+                  <span className="text-xs font-extrabold tracking-wide text-slate-100 uppercase">
+                    {activeZone.name}
                   </span>
                 </div>
 
@@ -1201,18 +1213,26 @@ export default function App() {
             </div>
 
             {lastStats && (
-              <div className="grid grid-cols-3 gap-2 mb-4">
-                <div className="p-2 rounded-xl bg-slate-900/75 border border-slate-700/70">
-                  <div className="text-[10px] font-bold text-sky-300">DIST</div>
-                  <div className="font-titan text-sm text-white">{lastStats.distance}m</div>
-                </div>
-                <div className="p-2 rounded-xl bg-slate-900/75 border border-slate-700/70">
-                  <div className="text-[10px] font-bold text-yellow-300">CLOSE CALLS</div>
-                  <div className="font-titan text-sm text-white">{lastStats.nearMisses}</div>
-                </div>
-                <div className="p-2 rounded-xl bg-slate-900/75 border border-slate-700/70">
-                  <div className="text-[10px] font-bold text-orange-300">MAX COMBO</div>
-                  <div className="font-titan text-sm text-white">x{lastStats.maxCombo}</div>
+              <div className="space-y-2 mb-4">
+                {lastStats.zoneName && (
+                  <div className="px-3 py-1.5 rounded-xl bg-slate-900/80 border border-slate-700/70 text-[11px] font-bold tracking-wider text-slate-200 uppercase">
+                    Zone Reached:{' '}
+                    <span className="text-amber-300 font-extrabold">{lastStats.zoneName}</span>
+                  </div>
+                )}
+                <div className="grid grid-cols-3 gap-2">
+                  <div className="p-2 rounded-xl bg-slate-900/75 border border-slate-700/70">
+                    <div className="text-[10px] font-bold text-sky-300">DIST</div>
+                    <div className="font-titan text-sm text-white">{lastStats.distance}m</div>
+                  </div>
+                  <div className="p-2 rounded-xl bg-slate-900/75 border border-slate-700/70">
+                    <div className="text-[10px] font-bold text-yellow-300">CLOSE CALLS</div>
+                    <div className="font-titan text-sm text-white">{lastStats.nearMisses}</div>
+                  </div>
+                  <div className="p-2 rounded-xl bg-slate-900/75 border border-slate-700/70">
+                    <div className="text-[10px] font-bold text-orange-300">MAX COMBO</div>
+                    <div className="font-titan text-sm text-white">x{lastStats.maxCombo}</div>
+                  </div>
                 </div>
               </div>
             )}
@@ -1600,35 +1620,37 @@ export default function App() {
                 />
               </label>
 
-              <div className="flex items-center justify-between p-3 rounded-xl bg-slate-900/85 border border-slate-700 gap-2">
-                <span className="font-medium text-sm">Graphics Quality</span>
-                <div className="flex gap-1.5">
-                  <button
-                    onClick={() => {
-                      setQualityMode('ultra');
-                      engineRef.current?.r.setQualityMode('ultra');
-                    }}
-                    className={`px-2.5 py-1 rounded-lg text-xs font-titan border transition-colors ${
-                      qualityMode === 'ultra'
-                        ? 'bg-cyan-500/30 border-cyan-300 text-cyan-100'
-                        : 'bg-slate-800 border-slate-700 text-slate-400 hover:text-white'
-                    }`}
-                  >
-                    ULTRA
-                  </button>
-                  <button
-                    onClick={() => {
-                      setQualityMode('smooth');
-                      engineRef.current?.r.setQualityMode('smooth');
-                    }}
-                    className={`px-2.5 py-1 rounded-lg text-xs font-titan border transition-colors ${
-                      qualityMode === 'smooth'
-                        ? 'bg-emerald-500/30 border-emerald-300 text-emerald-100'
-                        : 'bg-slate-800 border-slate-700 text-slate-400 hover:text-white'
-                    }`}
-                  >
-                    60 FPS
-                  </button>
+              <div className="p-3 rounded-xl bg-slate-900/85 border border-slate-700 space-y-2">
+                <div className="flex items-center justify-between">
+                  <span className="font-medium text-sm">Graphics Preset</span>
+                  <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                    Adaptive Res
+                  </span>
+                </div>
+                <div className="grid grid-cols-4 gap-1.5">
+                  {(
+                    [
+                      { id: 'low', label: 'LOW', active: 'bg-amber-500/30 border-amber-300 text-amber-100' },
+                      { id: 'medium', label: 'MED', active: 'bg-emerald-500/30 border-emerald-300 text-emerald-100' },
+                      { id: 'high', label: 'HIGH', active: 'bg-sky-500/30 border-sky-300 text-sky-100' },
+                      { id: 'ultra', label: 'ULTRA', active: 'bg-cyan-500/30 border-cyan-300 text-cyan-100' }
+                    ] as const
+                  ).map((preset) => (
+                    <button
+                      key={preset.id}
+                      onClick={() => {
+                        setQualityMode(preset.id);
+                        engineRef.current?.r.setQualityMode(preset.id);
+                      }}
+                      className={`py-1.5 rounded-lg text-[11px] font-titan border transition-colors ${
+                        qualityMode === preset.id
+                          ? preset.active
+                          : 'bg-slate-800 border-slate-700 text-slate-400 hover:text-white'
+                      }`}
+                    >
+                      {preset.label}
+                    </button>
+                  ))}
                 </div>
               </div>
             </div>

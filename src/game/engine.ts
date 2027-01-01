@@ -15,6 +15,7 @@ import {
   WeatherId
 } from './types';
 import { GameRenderer } from './renderer';
+import { getObstacleVariantForLevel, getZoneForLevel } from './worldZones';
 
 const DEFAULT_MISSIONS: Mission[] = [
   { id: 'coins_50', label: 'Collect 50 Coins', target: 50, progress: 0, reward: 250, completed: false, icon: '🪙' },
@@ -96,7 +97,8 @@ export class GameEngine {
     passedBest: false,
     flashAlpha: 0,
     flashColor: '#ffffff',
-    level: 1
+    level: 1,
+    zoneName: getZoneForLevel(1).name
   };
 
   public highScore = 0;
@@ -132,7 +134,7 @@ export class GameEngine {
     const cfg = TRAINS.find((t) => t.id === this.selectedTrainId) || TRAINS[0];
     this.objs = [
       { t: 'train', l: -1, z: 12, len: 12 * cfg.lengthFactor, trainId: cfg.id, speedBonus: 0 },
-      { t: 'low', l: 0, z: 32, len: 0.8 },
+      { t: 'low', l: 0, z: 32, len: 0.8, variant: getObstacleVariantForLevel(this.level) },
       { t: 'coin', l: 0, z: 12, len: 0 },
       { t: 'coin', l: 0, z: 15, len: 0 },
       { t: 'coin', l: 0, z: 18, len: 0 },
@@ -375,7 +377,8 @@ export class GameEngine {
       passedBest: false,
       flashAlpha: 0,
       flashColor: '#ffffff',
-      level: 1
+      level: 1,
+      zoneName: getZoneForLevel(1).name
     };
     this.particles.reset();
     this.onPowerupChange(this.activePowerups);
@@ -398,13 +401,14 @@ export class GameEngine {
       speedBonus: this.difficulty.trainSpeed * (selectedCfg.speedRating / 7)
     });
     // Immediate opening barricade gauntlet spaced generously for clean jumps & slides!
-    this.objs.push({ t: 'low', l: 0, z: 26, len: 0.8 });
-    this.objs.push({ t: 'high', l: 1, z: 26, len: 0.8 });
-    this.objs.push({ t: 'low', l: -1, z: 50, len: 0.8 });
-    this.objs.push({ t: 'high', l: 0, z: 50, len: 0.8 });
-    this.objs.push({ t: 'low', l: -1, z: 74, len: 0.8 });
-    this.objs.push({ t: 'low', l: 0, z: 74, len: 0.8 });
-    this.objs.push({ t: 'high', l: 1, z: 74, len: 0.8 });
+    const v0 = getObstacleVariantForLevel(this.level);
+    this.objs.push({ t: 'low', l: 0, z: 26, len: 0.8, variant: v0 });
+    this.objs.push({ t: 'high', l: 1, z: 26, len: 0.8, variant: v0 });
+    this.objs.push({ t: 'low', l: -1, z: 50, len: 0.8, variant: v0 });
+    this.objs.push({ t: 'high', l: 0, z: 50, len: 0.8, variant: v0 });
+    this.objs.push({ t: 'low', l: -1, z: 74, len: 0.8, variant: v0 });
+    this.objs.push({ t: 'low', l: 0, z: 74, len: 0.8, variant: v0 });
+    this.objs.push({ t: 'high', l: 1, z: 74, len: 0.8, variant: v0 });
     this.spawnTimer = Math.max(24, this.speed * 1.05);
     this.firstTrainSpawned = true;
     sounds.playTrainHorn();
@@ -449,6 +453,7 @@ export class GameEngine {
     const L = [-1, 0, 1].sort(() => Math.random() - 0.5);
     const r = Math.random();
     const z = 74;
+    const obsVariant = getObstacleVariantForLevel(this.level);
     let maxLen = 1;
 
     // Level-based train progression: newer, faster, more complex trains unlock as you advance!
@@ -495,9 +500,9 @@ export class GameEngine {
         // Pair every solo train with jump/slide barricades cleanly aligned on the other lanes
         const b1: 'low' | 'high' = Math.random() < 0.58 ? 'low' : 'high';
         const b2: 'low' | 'high' = Math.random() < 0.5 ? 'low' : 'high';
-        this.objs.push({ t: b1, l: L[1], z, len: 0.8 });
+        this.objs.push({ t: b1, l: L[1], z, len: 0.8, variant: obsVariant });
         if (Math.random() < 0.82) {
-          this.objs.push({ t: b2, l: L[2], z, len: 0.8 });
+          this.objs.push({ t: b2, l: L[2], z, len: 0.8, variant: obsVariant });
         }
         if (b1 === 'low') this.spawnCoinArc(L[1], z - 3.2);
         else this.spawnCoinLine(L[1], z + 2.5, 4);
@@ -505,7 +510,7 @@ export class GameEngine {
         // Twin trains: guard the 3rd lane with a jumpable or slideable barricade 75% of the time!
         if (Math.random() < 0.75) {
           const bType: 'low' | 'high' = Math.random() < 0.55 ? 'low' : 'high';
-          this.objs.push({ t: bType, l: L[2], z, len: 0.8 });
+          this.objs.push({ t: bType, l: L[2], z, len: 0.8, variant: obsVariant });
           if (bType === 'low') this.spawnCoinArc(L[2], z - 3.2);
         } else {
           this.spawnCoinLine(L[2], z, 5);
@@ -515,16 +520,16 @@ export class GameEngine {
       // Low Barricade Gauntlet (double/triple wall + full jump-arc spaced follow-up row!)
       const barrierCount = Math.random() < 0.65 ? 3 : 2;
       for (let i = 0; i < barrierCount; i++) {
-        this.objs.push({ t: 'low', l: L[i], z, len: 0.8 });
+        this.objs.push({ t: 'low', l: L[i], z, len: 0.8, variant: obsVariant });
       }
       this.spawnCoinArc(L[0], z - 3.4);
       if (Math.random() < 0.72) {
         const z2 = z + minJumpGap;
         const mixType: 'low' | 'high' = Math.random() < 0.55 ? 'high' : 'low';
-        this.objs.push({ t: mixType, l: L[0], z: z2, len: 0.8 });
-        this.objs.push({ t: Math.random() < 0.5 ? 'low' : 'high', l: L[1], z: z2, len: 0.8 });
+        this.objs.push({ t: mixType, l: L[0], z: z2, len: 0.8, variant: obsVariant });
+        this.objs.push({ t: Math.random() < 0.5 ? 'low' : 'high', l: L[1], z: z2, len: 0.8, variant: obsVariant });
         if (Math.random() < 0.6) {
-          this.objs.push({ t: mixType, l: L[2], z: z2, len: 0.8 });
+          this.objs.push({ t: mixType, l: L[2], z: z2, len: 0.8, variant: obsVariant });
         }
         maxLen = Math.max(maxLen, minJumpGap);
       } else {
@@ -534,18 +539,18 @@ export class GameEngine {
       // Overhead Slide Barricade Wall + full jump-arc spaced follow-up barrier!
       const allHigh = Math.random() < 0.55;
       if (allHigh) {
-        [-1, 0, 1].forEach((l) => this.objs.push({ t: 'high', l, z, len: 0.8 }));
+        [-1, 0, 1].forEach((l) => this.objs.push({ t: 'high', l, z, len: 0.8, variant: obsVariant }));
       } else {
-        this.objs.push({ t: 'high', l: L[0], z, len: 0.8 });
-        this.objs.push({ t: 'high', l: L[1], z, len: 0.8 });
-        this.objs.push({ t: 'low', l: L[2], z, len: 0.8 });
+        this.objs.push({ t: 'high', l: L[0], z, len: 0.8, variant: obsVariant });
+        this.objs.push({ t: 'high', l: L[1], z, len: 0.8, variant: obsVariant });
+        this.objs.push({ t: 'low', l: L[2], z, len: 0.8, variant: obsVariant });
       }
       if (Math.random() < 0.68) {
         const z2 = z + minJumpGap;
-        this.objs.push({ t: 'low', l: L[0], z: z2, len: 0.8 });
-        this.objs.push({ t: 'low', l: L[1], z: z2, len: 0.8 });
+        this.objs.push({ t: 'low', l: L[0], z: z2, len: 0.8, variant: obsVariant });
+        this.objs.push({ t: 'low', l: L[1], z: z2, len: 0.8, variant: obsVariant });
         if (Math.random() < 0.55) {
-          this.objs.push({ t: 'high', l: L[2], z: z2, len: 0.8 });
+          this.objs.push({ t: 'high', l: L[2], z: z2, len: 0.8, variant: obsVariant });
         }
         maxLen = Math.max(maxLen, minJumpGap);
       }
@@ -555,11 +560,11 @@ export class GameEngine {
       for (let i = 0; i < sigCount; i++) {
         this.objs.push({ t: 'signal', l: L[i], z, len: 0.75 });
       }
-      this.objs.push({ t: Math.random() < 0.55 ? 'low' : 'high', l: L[2], z, len: 0.8 });
+      this.objs.push({ t: Math.random() < 0.55 ? 'low' : 'high', l: L[2], z, len: 0.8, variant: obsVariant });
       if (sigCount === 1) {
         const z2 = z + minJumpGap;
-        this.objs.push({ t: 'low', l: L[1], z: z2, len: 0.8 });
-        this.objs.push({ t: 'high', l: L[0], z: z2, len: 0.8 });
+        this.objs.push({ t: 'low', l: L[1], z: z2, len: 0.8, variant: obsVariant });
+        this.objs.push({ t: 'high', l: L[0], z: z2, len: 0.8, variant: obsVariant });
         maxLen = Math.max(maxLen, minJumpGap);
       }
       this.spawnCoinLine(L[2], z + 3, 4);
@@ -573,22 +578,22 @@ export class GameEngine {
       ];
       const pChoice = pTypes[Math.floor(Math.random() * pTypes.length)];
       this.objs.push({ t: 'powerup', pType: pChoice.type, icon: pChoice.icon, color: pChoice.color, l: L[0], z, len: 0.8 });
-      this.objs.push({ t: 'low', l: L[1], z, len: 0.8 });
-      this.objs.push({ t: 'high', l: L[2], z, len: 0.8 });
+      this.objs.push({ t: 'low', l: L[1], z, len: 0.8, variant: obsVariant });
+      this.objs.push({ t: 'high', l: L[2], z, len: 0.8, variant: obsVariant });
       this.spawnCoinLine(L[0], z + 3, 4);
     } else if (r < 0.97) {
       this.objs.push({ t: 'mystery', l: L[0], z, len: 0.9, icon: '🎁', color: '#facc15' });
-      this.objs.push({ t: 'high', l: L[1], z, len: 0.8 });
-      this.objs.push({ t: 'low', l: L[2], z, len: 0.8 });
+      this.objs.push({ t: 'high', l: L[1], z, len: 0.8, variant: obsVariant });
+      this.objs.push({ t: 'low', l: L[2], z, len: 0.8, variant: obsVariant });
     } else if (r < 0.985) {
       this.objs.push({ t: 'spring', l: L[0], z, len: 0.95 });
-      this.objs.push({ t: 'low', l: L[1], z, len: 0.8 });
-      this.objs.push({ t: 'low', l: L[2], z, len: 0.8 });
+      this.objs.push({ t: 'low', l: L[1], z, len: 0.8, variant: obsVariant });
+      this.objs.push({ t: 'low', l: L[2], z, len: 0.8, variant: obsVariant });
       this.spawnCoinArc(L[0], z + 2);
     } else {
       this.objs.push({ t: 'diamond', l: L[0], z, len: 0.8, y: 0.45 });
-      this.objs.push({ t: 'high', l: L[1], z, len: 0.8 });
-      this.objs.push({ t: 'low', l: L[2], z, len: 0.8 });
+      this.objs.push({ t: 'high', l: L[1], z, len: 0.8, variant: obsVariant });
+      this.objs.push({ t: 'low', l: L[2], z, len: 0.8, variant: obsVariant });
     }
 
     // Always leave at least a full jump-arc + landing margin between waves
@@ -615,7 +620,7 @@ export class GameEngine {
     this.lane = Math.max(-1, Math.min(1, this.lane + dir));
     if (this.lane !== oldLane) {
       this.pxVel += dir * 2.6; // Initial lateral impulse for snappy weight
-      sounds.playLaneSwitch();
+      sounds.playLaneSwitch(this.lane * 0.6);
       if (this.jy < 0.2) this.r.spawnDust(this.px, this.jy, 4);
     }
   }
@@ -712,6 +717,7 @@ export class GameEngine {
     }
     this.totalRupees += this.coins;
     this.runStats.distance = Math.floor(this.dist / 2);
+    this.runStats.zoneName = getZoneForLevel(this.level).name;
     this.unlockAward('first_run');
     if (this.totalRupees >= 100) this.unlockAward('coin_100');
     this.saveData();
@@ -765,27 +771,21 @@ export class GameEngine {
     this.runStats.distance = curDistM;
     this.inTunnel = this.r.isInTunnel;
     if (this.inTunnel) {
-      // Subtle high-speed tunnel air-pressure rumble
-      this.shake = Math.max(this.shake, 0.025 + Math.sin(this.t * 28) * 0.01);
+      // Very gentle high-speed tunnel pressure vibration (no harsh jitter)
+      this.shake = Math.max(this.shake, 0.012);
     }
     if (this.stumble > 0) this.stumble = Math.max(0, this.stumble - dt);
 
     const newLevel = 1 + Math.floor(curDistM / 250);
     if (newLevel > this.level) {
       this.level = newLevel;
+      const zone = getZoneForLevel(newLevel);
       this.runStats.level = newLevel;
-      this.flashAlpha = 0.2;
-      this.flashColor = '#38bdf8';
+      this.runStats.zoneName = zone.name;
+      this.flashAlpha = 0.22;
+      this.flashColor = zone.bannerColor;
       sounds.playMilestone();
-      const unlockMsg =
-        newLevel === 2
-          ? 'LEVEL 2 · FREIGHT & STEAM UNLOCKED'
-          : newLevel === 3
-          ? 'LEVEL 3 · ARMORED & ROYAL UNLOCKED'
-          : newLevel === 4
-          ? 'LEVEL 4 · 2070 HYPERTRAINS UNLOCKED'
-          : `LEVEL ${newLevel} · MAX OVERDRIVE`;
-      this.onBanner?.(unlockMsg, '#38bdf8');
+      this.onBanner?.(`LVL ${newLevel} · ${zone.name}`, zone.bannerColor);
     }
 
     if (curDistM > prevDistM) this.advanceMission('dist_500', curDistM - prevDistM);
@@ -904,9 +904,9 @@ export class GameEngine {
       // High-speed train pass-by camera shake, rail sparks & Doppler whoosh
       if (o.t === 'train' && !o.pb && o.z < 2 && o.z + o.len > 0 && Math.abs(this.px - o.l) > 0.72) {
         o.pb = 1;
-        this.shake = Math.max(this.shake, 0.16);
+        this.shake = Math.max(this.shake, 0.12);
         this.r.spawnRailSparks(o.l, 5);
-        sounds.playTrainPassBy();
+        sounds.playTrainPassBy(Math.max(-1, Math.min(1, (o.l - this.px) * 0.75)));
       }
 
       if (o.t === 'coin' && !o.d && magnetActive && o.z < magnetReach && o.z > -0.5) {
@@ -1061,7 +1061,8 @@ export class GameEngine {
       hasJetpack: this.activePowerups.jetpack > 0,
       hasShieldBubble: this.activePowerups.shield > 0,
       stumble: this.stumble,
-      showcaseTrainId: this.showcaseTrainId
+      showcaseTrainId: this.showcaseTrainId,
+      zone: getZoneForLevel(this.level)
     });
   }
 }

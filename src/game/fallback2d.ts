@@ -1,4 +1,4 @@
-import { Character, GameObject, ThemeConfig } from './types';
+import { Character, GameObject, ThemeConfig, WorldZoneConfig } from './types';
 
 interface FallbackParticle {
   kind: 'dust' | 'spark' | 'debris';
@@ -248,6 +248,7 @@ export class Fallback2DRenderer {
     hasBoots: boolean;
     hasJetpack: boolean;
     hasShieldBubble: boolean;
+    zone?: WorldZoneConfig;
   }) {
     const {
       dist, t, dt, speedRatio, px, jy, sl, tilt, run, shake, chaserX, chaserDist, objs,

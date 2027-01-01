@@ -12,6 +12,9 @@ class SoundSystem {
   private echoDelay: DelayNode | null = null;
   private echoWet: GainNode | null = null;
   private inTunnel = false;
+  private oceanNode: AudioBufferSourceNode | null = null;
+  private oceanGain: GainNode | null = null;
+  private oceanActive = false;
 
   init() {
     if (!this.ctx) {
@@ -69,6 +72,61 @@ class SoundSystem {
     this.echoWet.gain.setTargetAtTime(active ? 0.34 : 0.0, now, 0.16);
   }
 
+  private createPanner(pan = 0): AudioNode {
+    if (!this.ctx) throw new Error('No ctx');
+    const clamped = Math.max(-1, Math.min(1, pan));
+    if (typeof this.ctx.createStereoPanner === 'function') {
+      const panner = this.ctx.createStereoPanner();
+      panner.pan.value = clamped;
+      panner.connect(this.getOutput());
+      return panner;
+    }
+    return this.getOutput();
+  }
+
+  setCoastalAmbience(active: boolean) {
+    if (this.oceanActive === active) return;
+    this.oceanActive = active;
+    if (!this.soundEnabled || !this.ctx || this.ctx.state !== 'running') return;
+    try {
+      const now = this.ctx.currentTime;
+      if (active) {
+        if (!this.oceanNode) {
+          const buf = this.createNoiseBuffer(3.0);
+          if (!buf) return;
+          const src = this.ctx.createBufferSource();
+          src.buffer = buf;
+          src.loop = true;
+          const filter = this.ctx.createBiquadFilter();
+          filter.type = 'lowpass';
+          filter.frequency.setValueAtTime(340, now);
+          const lfo = this.ctx.createOscillator();
+          lfo.frequency.setValueAtTime(0.14, now);
+          const lfoGain = this.ctx.createGain();
+          lfoGain.gain.setValueAtTime(160, now);
+          lfo.connect(lfoGain);
+          lfoGain.connect(filter.frequency);
+          lfo.start();
+          const gain = this.ctx.createGain();
+          gain.gain.setValueAtTime(0.0001, now);
+          src.connect(filter);
+          filter.connect(gain);
+          gain.connect(this.getOutput());
+          src.start();
+          this.oceanNode = src;
+          this.oceanGain = gain;
+        }
+        this.oceanGain?.gain.cancelScheduledValues(now);
+        this.oceanGain?.gain.setTargetAtTime(0.032, now, 0.85);
+      } else if (this.oceanGain) {
+        this.oceanGain.gain.cancelScheduledValues(now);
+        this.oceanGain.gain.setTargetAtTime(0.0001, now, 0.75);
+      }
+    } catch {
+      // ignore
+    }
+  }
+
   private createNoiseBuffer(durationSec: number): AudioBuffer | null {
     if (!this.ctx) return null;
     const len = Math.floor(this.ctx.sampleRate * durationSec);
@@ -101,7 +159,7 @@ class SoundSystem {
     }
   }
 
-  playTrainPassBy() {
+  playTrainPassBy(pan = 0) {
     if (!this.soundEnabled || !this.ctx || this.ctx.state !== 'running') return;
     try {
       const now = this.ctx.currentTime;
@@ -120,7 +178,7 @@ class SoundSystem {
       gain.gain.exponentialRampToValueAtTime(0.001, now + 0.42);
       src.connect(filter);
       filter.connect(gain);
-      gain.connect(this.getOutput());
+      gain.connect(this.createPanner(pan));
       src.start(now);
     } catch {
       // ignore
@@ -216,6 +274,23 @@ class SoundSystem {
       }
       this.ambGain = null;
     }
+    if (this.oceanNode) {
+      try {
+        this.oceanNode.stop();
+      } catch {
+        // ignore
+      }
+      this.oceanNode = null;
+    }
+    if (this.oceanGain) {
+      try {
+        this.oceanGain.disconnect();
+      } catch {
+        // ignore
+      }
+      this.oceanGain = null;
+    }
+    this.oceanActive = false;
   }
 
   playTrainHorn() {
@@ -310,7 +385,7 @@ class SoundSystem {
     }
   }
 
-  playLaneSwitch() {
+  playLaneSwitch(pan = 0) {
     if (!this.soundEnabled || !this.ctx || this.ctx.state !== 'running') return;
     try {
       const now = this.ctx.currentTime;
@@ -322,7 +397,7 @@ class SoundSystem {
       gain.gain.setValueAtTime(0.055, now);
       gain.gain.exponentialRampToValueAtTime(0.001, now + 0.1);
       osc.connect(gain);
-      gain.connect(this.getOutput());
+      gain.connect(this.createPanner(pan));
       osc.start(now);
       osc.stop(now + 0.1);
     } catch {

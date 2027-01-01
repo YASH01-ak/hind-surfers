@@ -51,7 +51,17 @@ export interface SharedMaterials {
   neonSign: THREE.MeshStandardMaterial;
   neonTrimCyan: THREE.MeshStandardMaterial;
   neonTrimPink: THREE.MeshStandardMaterial;
+  rustedSteel: THREE.MeshStandardMaterial;
+  insulatorCeramic: THREE.MeshStandardMaterial;
+  stationNameMat: THREE.MeshStandardMaterial;
+  stationClockMat: THREE.MeshStandardMaterial;
+  platformKerbMat: THREE.MeshStandardMaterial;
+  chaiAwningMat: THREE.MeshStandardMaterial;
+  boulderMat: THREE.MeshStandardMaterial;
+  timberMat: THREE.MeshStandardMaterial;
+  jerseyConcreteMat: THREE.MeshStandardMaterial;
   lightBeamTex: THREE.Texture;
+  headlightFlareTex: THREE.Texture;
   fabricColor: THREE.Texture;
   fabricNormal: THREE.Texture;
   fabricRough: THREE.Texture;
@@ -213,6 +223,79 @@ export function createSharedMaterials(tex: ProceduralTextures): SharedMaterials 
     metalness: 0.5
   });
 
+  const rustedSteel = new THREE.MeshStandardMaterial({
+    color: 0x5c3e2e,
+    normalMap: tex.steelNormal,
+    normalScale: new THREE.Vector2(0.7, 0.7),
+    roughness: 0.72,
+    metalness: 0.58
+  });
+
+  const insulatorCeramic = new THREE.MeshPhysicalMaterial({
+    color: 0x8a5233,
+    roughness: 0.16,
+    metalness: 0.08,
+    clearcoat: 0.9,
+    clearcoatRoughness: 0.1
+  });
+
+  const stationNameMat = new THREE.MeshStandardMaterial({
+    map: tex.stationNameBoard,
+    emissive: 0xfef08a,
+    emissiveMap: tex.stationNameBoard,
+    emissiveIntensity: 0.35,
+    roughness: 0.5,
+    metalness: 0.08
+  });
+
+  const stationClockMat = new THREE.MeshStandardMaterial({
+    map: tex.stationClockTex,
+    emissive: 0xfef3c7,
+    emissiveMap: tex.stationClockTex,
+    emissiveIntensity: 0.65,
+    roughness: 0.22,
+    metalness: 0.15
+  });
+
+  const platformKerbMat = new THREE.MeshStandardMaterial({
+    map: tex.platformKerbTex,
+    roughness: 0.78,
+    metalness: 0.05
+  });
+
+  const chaiAwningMat = new THREE.MeshStandardMaterial({
+    map: tex.chaiAwningTex,
+    roughness: 0.75,
+    metalness: 0.04,
+    side: THREE.DoubleSide
+  });
+
+  const boulderMat = new THREE.MeshStandardMaterial({
+    color: 0x6b7280,
+    normalMap: tex.concreteNormal,
+    normalScale: new THREE.Vector2(1.4, 1.4),
+    roughness: 0.94,
+    metalness: 0.04,
+    flatShading: true
+  });
+
+  const timberMat = new THREE.MeshStandardMaterial({
+    color: 0x6e472b,
+    normalMap: tex.concreteNormal,
+    normalScale: new THREE.Vector2(0.8, 0.8),
+    roughness: 0.88,
+    metalness: 0.02
+  });
+
+  const jerseyConcreteMat = new THREE.MeshStandardMaterial({
+    color: 0xb8bcc2,
+    map: tex.concreteColor,
+    normalMap: tex.concreteNormal,
+    normalScale: new THREE.Vector2(0.95, 0.95),
+    roughness: 0.86,
+    metalness: 0.05
+  });
+
   const list = [
     shadowPlane,
     darkSteel,
@@ -233,7 +316,16 @@ export function createSharedMaterials(tex: ProceduralTextures): SharedMaterials 
     woodBench,
     neonSign,
     neonTrimCyan,
-    neonTrimPink
+    neonTrimPink,
+    rustedSteel,
+    insulatorCeramic,
+    stationNameMat,
+    stationClockMat,
+    platformKerbMat,
+    chaiAwningMat,
+    boulderMat,
+    timberMat,
+    jerseyConcreteMat
   ];
 
   return {
@@ -257,7 +349,17 @@ export function createSharedMaterials(tex: ProceduralTextures): SharedMaterials 
     neonSign,
     neonTrimCyan,
     neonTrimPink,
+    rustedSteel,
+    insulatorCeramic,
+    stationNameMat,
+    stationClockMat,
+    platformKerbMat,
+    chaiAwningMat,
+    boulderMat,
+    timberMat,
+    jerseyConcreteMat,
     lightBeamTex: tex.lightBeamTex,
+    headlightFlareTex: tex.headlightFlareTex,
     fabricColor: tex.fabricColor,
     fabricNormal: tex.fabricNormal,
     fabricRough: tex.fabricRough,
@@ -757,38 +859,41 @@ export function createTrainGroup(
   visualRoot.position.z = frontShift;
   g.add(visualRoot);
 
-  // Subtle glowing headlight halo + dual volumetric light beam cones (blaze bright in tunnels & night!)
-  const beaconMat = new THREE.MeshBasicMaterial({
-    color: new THREE.Color(cfg.glowColor),
-    transparent: true,
-    opacity: 0.22,
-    blending: THREE.AdditiveBlending,
-    depthWrite: false
-  });
-  const warningBeacon = new THREE.Mesh(new THREE.PlaneGeometry(3.4, 1.65), beaconMat);
-  warningBeacon.position.set(0, 1.15, 0.08);
-  warningBeacon.name = 'warningBeacon';
-  g.add(warningBeacon);
-
-  const beamMat = new THREE.MeshBasicMaterial({
-    color: new THREE.Color(cfg.glowColor),
-    map: mats.lightBeamTex,
-    transparent: true,
-    opacity: 0.18,
-    blending: THREE.AdditiveBlending,
-    depthWrite: false,
-    side: THREE.DoubleSide
-  });
-  const beamGeo = new THREE.ConeGeometry(1.15, 9.5, 12, 1, true);
-  beamGeo.rotateX(Math.PI / 2);
-  beamGeo.translate(0, 0, 4.75);
-  const beamMesh = new THREE.Mesh(beamGeo, beamMat);
-  beamMesh.position.set(0, 1.05, 0.05);
-  g.add(beamMesh);
+  // Real-world hydraulic front buffers, Janney coupler & red tail markers on every train!
+  const coupler = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.24, 0.42), mats.rustedSteel);
+  coupler.position.set(0, 0.72, 0.14);
+  g.add(coupler);
+  const bufferGeo = new THREE.CylinderGeometry(0.14, 0.11, 0.34, 10);
+  bufferGeo.rotateX(Math.PI / 2);
+  for (const bx of [-0.78, 0.78]) {
+    const buf = new THREE.Mesh(bufferGeo, mats.darkSteel);
+    buf.position.set(bx, 0.74, 0.12);
+    g.add(buf);
+    const pad = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.18, 0.05, 10), mats.brushedSteel);
+    pad.rotation.x = Math.PI / 2;
+    pad.position.set(bx, 0.74, 0.29);
+    g.add(pad);
+  }
+  // Twin bogie side frames (real suspension housing along lower flanks)
+  if (trainId !== 'neon_maglev') {
+    for (const bz of [-1.85, -length + 1.85]) {
+      if (bz > -0.6 || bz < -length + 0.6) continue;
+      for (const sx of [-0.92, 0.92]) {
+        const bogie = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.32, 2.2), mats.rustedSteel);
+        bogie.position.set(sx, 0.54, bz);
+        g.add(bogie);
+      }
+    }
+  }
+  // Rear glowing red tail markers (visible when passing!)
+  for (const rx of [-0.78, 0.78]) {
+    const tail = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.1, 0.08, 8), mats.tailLight);
+    tail.rotation.x = Math.PI / 2;
+    tail.position.set(rx, 1.05, -length + frontShift - 0.15);
+    g.add(tail);
+  }
 
   g.userData.wheels = wheels;
-  g.userData.warningBeacon = warningBeacon;
-  g.userData.headlightBeam = beamMesh;
   g.userData.steamPuffs = g.getObjectByName('steamPuffs') || null;
   return g;
 }
@@ -799,68 +904,193 @@ export function createTrainGroup(
  */
 export function createStationGroup(tex: ProceduralTextures, mats: SharedMaterials): THREE.Group {
   const g = new THREE.Group();
-  const len = 34;
+  const len = 42;
 
   const boardTex = tex.stationBoard;
   const boardMat = new THREE.MeshStandardMaterial({
     map: boardTex,
     emissive: 0x38bdf8,
     emissiveMap: boardTex,
-    emissiveIntensity: 1.4,
+    emissiveIntensity: 1.5,
     roughness: 0.25
   });
 
-  for (const side of [-1, 1]) {
-    const px = side * 7.8;
+  const roofGlassMat = new THREE.MeshPhysicalMaterial({
+    color: 0x26384d,
+    roughness: 0.18,
+    metalness: 0.55,
+    clearcoat: 0.85,
+    transparent: true,
+    opacity: 0.88
+  });
 
-    // Raised concrete platform deck
-    const deck = new THREE.Mesh(new THREE.BoxGeometry(4.2, 1.25, len), mats.concrete);
-    deck.position.set(px, 0.45, 0);
+  const passengerColors = [0xe11d48, 0x2563eb, 0xf59e0b, 0x10b981, 0x9333ea, 0xea580c, 0x0f766e];
+
+  for (const side of [-1, 1]) {
+    const px = side * 8.15;
+
+    // Raised beveled concrete platform deck
+    const deck = new THREE.Mesh(new THREE.BoxGeometry(4.9, 1.28, len), mats.concrete);
+    deck.position.set(px, 0.44, 0);
     deck.receiveShadow = true;
     g.add(deck);
 
-    // Bright yellow tactile safety edge facing tracks
-    const edge = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.06, len), mats.yellowSafety);
-    edge.position.set(px - side * 1.92, 1.09, 0);
+    // Real-world black & white checkered platform kerb strip along track wall
+    const kerb = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.26, len), mats.platformKerbMat);
+    kerb.position.set(px - side * 2.42, 0.96, 0);
+    g.add(kerb);
+
+    // Bright yellow tactile warning paving line
+    const edge = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.06, len), mats.yellowSafety);
+    edge.position.set(px - side * 2.15, 1.1, 0);
     g.add(edge);
 
-    // Support pillars + canopy roof
-    for (const pz of [-12, 0, 12]) {
-      const pillar = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.22, 4.4, 10), mats.darkSteel);
-      pillar.position.set(px + side * 0.2, 3.2, pz);
+    // Back station wall with warm architectural stucco
+    const backWall = new THREE.Mesh(new THREE.BoxGeometry(0.45, 4.2, len), mats.concrete);
+    backWall.position.set(px + side * 2.35, 3.05, 0);
+    backWall.receiveShadow = true;
+    g.add(backWall);
+
+    // Support H-columns + truss arches
+    for (const pz of [-15, -5, 5, 15]) {
+      const pillar = new THREE.Mesh(new THREE.BoxGeometry(0.28, 4.6, 0.28), mats.darkSteel);
+      pillar.position.set(px + side * 0.45, 3.32, pz);
       pillar.castShadow = true;
       g.add(pillar);
 
-      // Station wooden bench between pillars
-      if (pz !== 0) {
-        const bench = new THREE.Mesh(new THREE.BoxGeometry(0.75, 0.14, 2.8), mats.woodBench);
-        bench.position.set(px + side * 0.55, 1.48, pz > 0 ? pz - 5.5 : pz + 5.5);
+      const truss = new THREE.Mesh(new THREE.BoxGeometry(5.1, 0.16, 0.18), mats.darkSteel);
+      truss.position.set(px - side * 0.18, 5.45, pz);
+      g.add(truss);
+
+      // Station steel-frame wooden benches between columns
+      if (pz === -5 || pz === 5) {
+        const bz = pz > 0 ? pz + 4.8 : pz - 4.8;
+        const bench = new THREE.Mesh(new THREE.BoxGeometry(0.82, 0.12, 2.9), mats.woodBench);
+        bench.position.set(px + side * 0.85, 1.48, bz);
         g.add(bench);
-        const leg = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.38, 2.4), mats.darkSteel);
-        leg.position.set(px + side * 0.55, 1.22, pz > 0 ? pz - 5.5 : pz + 5.5);
+        const backrest = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.45, 2.9), mats.woodBench);
+        backrest.position.set(px + side * 1.2, 1.72, bz);
+        g.add(backrest);
+        const leg = new THREE.Mesh(new THREE.BoxGeometry(0.55, 0.4, 2.4), mats.darkSteel);
+        leg.position.set(px + side * 0.85, 1.26, bz);
         g.add(leg);
+      }
+
+      // Stylized waiting passengers standing safely behind yellow tactile strip!
+      const pSeed = Math.abs(pz * 3 + side * 7);
+      const count = pz === 0 ? 0 : 2;
+      for (let pi = 0; pi < count; pi++) {
+        const pGroup = new THREE.Group();
+        const col = passengerColors[(pSeed + pi * 3) % passengerColors.length];
+        const torsoMat = new THREE.MeshStandardMaterial({ color: col, roughness: 0.72 });
+        const skinMat = new THREE.MeshStandardMaterial({ color: 0xc88f62, roughness: 0.65 });
+        const body = new THREE.Mesh(new THREE.CapsuleGeometry(0.16, 0.52, 4, 8), torsoMat);
+        body.position.y = 0.72;
+        pGroup.add(body);
+        const head = new THREE.Mesh(new THREE.SphereGeometry(0.14, 10, 8), skinMat);
+        head.position.y = 1.22;
+        pGroup.add(head);
+        const pLeg = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.48, 0.16), mats.darkSteel);
+        pLeg.position.y = 0.24;
+        pGroup.add(pLeg);
+        pGroup.position.set(px - side * (0.75 + (pi % 2) * 0.55), 1.08, pz + (pi === 0 ? -1.8 : 1.7));
+        pGroup.rotation.y = side > 0 ? -Math.PI / 2 : Math.PI / 2;
+        g.add(pGroup);
       }
     }
 
-    // Sloped sleek canopy roof
-    const canopy = new THREE.Mesh(new THREE.BoxGeometry(4.9, 0.24, len + 1.0), mats.darkSteel);
-    canopy.position.set(px - side * 0.25, 5.42, 0);
-    canopy.rotation.z = side * 0.12;
+    // Sloped sleek curved steel-and-glass canopy roof
+    const canopy = new THREE.Mesh(new THREE.BoxGeometry(5.5, 0.22, len + 1.2), roofGlassMat);
+    canopy.position.set(px - side * 0.15, 5.62, 0);
+    canopy.rotation.z = side * 0.1;
     canopy.castShadow = true;
     g.add(canopy);
+    const fascia = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.34, len + 1.2), mats.yellowSafety);
+    fascia.position.set(px - side * 2.82, 5.38, 0);
+    g.add(fascia);
 
-    // Warm overhead hanging light strips under canopy
-    for (const lz of [-10, 0, 10]) {
-      const strip = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.08, 3.2), mats.lanternEmissive);
-      strip.position.set(px - side * 0.8, 5.2, lz);
+    // Overhead hanging LED tubes (clean, no downward light-focus cones)
+    for (const lz of [-13, -4, 4, 13]) {
+      const strip = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.08, 3.0), mats.lanternEmissive);
+      strip.position.set(px - side * 0.85, 5.32, lz);
       g.add(strip);
     }
 
-    // Glowing digital arrival board
-    const board = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.72, 2.8), boardMat);
-    board.position.set(px - side * 1.45, 4.15, 0);
+    // Iconic Indian Railways Yellow & Black Concrete Nameboards at BOTH ends of the platform!
+    for (const nz of [-16.8, 16.8]) {
+      const boardBack = new THREE.Mesh(new THREE.BoxGeometry(0.28, 1.38, 4.15), mats.concrete);
+      boardBack.position.set(px - side * 0.95, 2.55, nz);
+      g.add(boardBack);
+      const nameFace = new THREE.Mesh(new THREE.PlaneGeometry(4.0, 1.22), mats.stationNameMat);
+      nameFace.position.set(px - side * 1.11, 2.55, nz);
+      nameFace.rotation.y = side > 0 ? -Math.PI / 2 : Math.PI / 2;
+      g.add(nameFace);
+      const nameFaceEnd = new THREE.Mesh(new THREE.PlaneGeometry(4.0, 1.22), mats.stationNameMat);
+      nameFaceEnd.position.set(px - side * 0.95, 2.55, nz + (nz > 0 ? 0.15 : -0.15));
+      nameFaceEnd.rotation.y = nz > 0 ? 0 : Math.PI;
+      g.add(nameFaceEnd);
+      // Support posts
+      for (const zp of [-1.4, 1.4]) {
+        const sp = new THREE.Mesh(new THREE.BoxGeometry(0.18, 1.4, 0.18), mats.darkSteel);
+        sp.position.set(px - side * 0.95, 1.5, nz + zp);
+        g.add(sp);
+      }
+    }
+
+    // Chai & Refreshment Kiosk Stall with striped saffron awning!
+    const stallZ = side < 0 ? -1.5 : 1.5;
+    const kiosk = new THREE.Mesh(new THREE.BoxGeometry(1.55, 2.25, 3.4), mats.windowLit);
+    kiosk.position.set(px + side * 1.25, 2.2, stallZ);
+    g.add(kiosk);
+    const counter = new THREE.Mesh(new THREE.BoxGeometry(0.65, 0.95, 3.55), mats.woodBench);
+    counter.position.set(px + side * 0.35, 1.55, stallZ);
+    g.add(counter);
+    const awning = new THREE.Mesh(new THREE.BoxGeometry(1.85, 0.08, 3.8), mats.chaiAwningMat);
+    awning.position.set(px + side * 0.48, 3.32, stallZ);
+    awning.rotation.z = side * 0.32;
+    g.add(awning);
+
+    // Glowing digital arrival LED board + classic hanging analog station clock
+    const board = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.78, 3.0), boardMat);
+    board.position.set(px - side * 1.55, 4.25, -4);
     g.add(board);
+
+    const clockBody = new THREE.Mesh(new THREE.CylinderGeometry(0.46, 0.46, 0.18, 16), mats.darkSteel);
+    clockBody.rotation.x = Math.PI / 2;
+    clockBody.position.set(px - side * 1.85, 4.25, 8);
+    g.add(clockBody);
+    const clockFace = new THREE.Mesh(new THREE.CircleGeometry(0.42, 16), mats.stationClockMat);
+    clockFace.position.set(px - side * 1.85, 4.25, 8.1);
+    g.add(clockFace);
   }
+
+  // Monumental Pedestrian Foot Overbridge (FOB) spanning across ALL 3 railway tracks!
+  const fobZ = -10;
+  const fobY = 7.4;
+  const deckSpan = 16.5;
+  const fobDeck = new THREE.Mesh(new THREE.BoxGeometry(deckSpan, 0.38, 2.8), mats.concrete);
+  fobDeck.position.set(0, fobY, fobZ);
+  g.add(fobDeck);
+  const fobRoof = new THREE.Mesh(new THREE.BoxGeometry(deckSpan + 0.6, 0.18, 3.2), mats.darkSteel);
+  fobRoof.position.set(0, fobY + 2.65, fobZ);
+  g.add(fobRoof);
+  for (const rSide of [-1.32, 1.32]) {
+    const rail = new THREE.Mesh(new THREE.BoxGeometry(deckSpan, 0.95, 0.12), mats.darkSteel);
+    rail.position.set(0, fobY + 0.65, fobZ + rSide);
+    g.add(rail);
+  }
+  // Vertical lattice support columns & illuminated FOB walkway strip
+  for (const cx of [-7.5, -5.6, 5.6, 7.5]) {
+    const col = new THREE.Mesh(new THREE.BoxGeometry(0.32, fobY - 0.5, 0.32), mats.darkSteel);
+    col.position.set(cx, (fobY - 0.5) / 2 + 0.8, fobZ);
+    g.add(col);
+  }
+  const fobSign = new THREE.Mesh(new THREE.BoxGeometry(5.2, 0.92, 0.24), mats.stationNameMat);
+  fobSign.position.set(0, fobY + 0.62, fobZ + 1.48);
+  g.add(fobSign);
+  const fobLight = new THREE.Mesh(new THREE.BoxGeometry(10.8, 0.1, 0.4), mats.lanternEmissive);
+  fobLight.position.set(0, fobY - 0.24, fobZ);
+  g.add(fobLight);
 
   return g;
 }
@@ -973,29 +1203,120 @@ export function createTunnelGroup(mats: SharedMaterials): THREE.Group {
   return g;
 }
 
-export function createLowBarrierGroup(mats: SharedMaterials): THREE.Group {
+export function createLowBarrierGroup(mats: SharedMaterials, variant = 0): THREE.Group {
   const g = new THREE.Group();
-  for (const sx of [-1.05, 1.05]) {
-    const base = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.18, 0.42), mats.concrete);
-    base.position.set(sx, 0.09, 0);
+  const v = ((variant % 5) + 5) % 5;
+
+  if (v === 1) {
+    // Level 2 (Konkan Coast): Heavy concrete Jersey road barrier with reflective chevrons
+    const base = new THREE.Mesh(new THREE.BoxGeometry(2.55, 0.42, 0.68), mats.jerseyConcreteMat);
+    base.position.y = 0.21;
     base.castShadow = true;
     base.receiveShadow = true;
     g.add(base);
+    const mid = new THREE.Mesh(new THREE.BoxGeometry(2.52, 0.52, 0.44), mats.jerseyConcreteMat);
+    mid.position.y = 0.68;
+    mid.castShadow = true;
+    g.add(mid);
+    const top = new THREE.Mesh(new THREE.BoxGeometry(2.5, 0.24, 0.26), mats.lowHazard);
+    top.position.y = 1.02;
+    g.add(top);
+    for (const bx of [-0.95, 0.95]) {
+      const beacon = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.12, 0.16, 10), mats.amberBeacon);
+      beacon.position.set(bx, 1.22, 0);
+      g.add(beacon);
+    }
+  } else if (v === 2) {
+    // Level 3 (Thar Desert): Sandbag embankment + timber plank fence & oil drums
+    for (let i = -2; i <= 2; i++) {
+      const bag = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.34, 0.52), mats.timberMat);
+      bag.scale.set(1.0, 0.9, 1.0);
+      bag.position.set(i * 0.52, 0.19, (i % 2) * 0.06);
+      bag.castShadow = true;
+      g.add(bag);
+    }
+    const barrelMat = new THREE.MeshStandardMaterial({ color: 0xc2410c, roughness: 0.48, metalness: 0.42 });
+    for (const bx of [-0.88, 0.88]) {
+      const drum = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.28, 0.92, 12), barrelMat);
+      drum.position.set(bx, 0.62, 0);
+      drum.castShadow = true;
+      g.add(drum);
+    }
+    const plank = new THREE.Mesh(new THREE.BoxGeometry(2.5, 0.24, 0.14), mats.highHazard);
+    plank.position.set(0, 0.98, 0.2);
+    g.add(plank);
+  } else if (v === 3) {
+    // Level 4 (Himalayan Pass): Fallen jagged alpine rockslide boulders + red danger flags
+    const positions: Array<[number, number, number, number]> = [
+      [-0.78, 0.46, 0, 0.58],
+      [0.05, 0.58, 0.06, 0.68],
+      [0.82, 0.42, -0.05, 0.54]
+    ];
+    for (const [bx, by, bz, r] of positions) {
+      const rock = new THREE.Mesh(new THREE.DodecahedronGeometry(r, 0), mats.boulderMat);
+      rock.position.set(bx, by, bz);
+      rock.scale.set(1.12, 0.85, 0.9);
+      rock.rotation.set(bx, by, bz * 3);
+      rock.castShadow = true;
+      g.add(rock);
+    }
+    const snowCap = new THREE.Mesh(
+      new THREE.DodecahedronGeometry(0.45, 0),
+      new THREE.MeshStandardMaterial({ color: 0xf1f5f9, roughness: 0.85 })
+    );
+    snowCap.position.set(0.05, 1.04, 0.06);
+    snowCap.scale.set(1.15, 0.35, 0.85);
+    g.add(snowCap);
+    const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.04, 0.85, 6), mats.darkSteel);
+    pole.position.set(0.95, 1.02, 0.1);
+    g.add(pole);
+    const flag = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.22, 0.03), mats.tailLight);
+    flag.position.set(1.13, 1.32, 0.1);
+    g.add(flag);
+  } else if (v === 4) {
+    // Level 5+ (Mumbai Harbour): Electrified HV Neon Caution Gate with laser warning bars
+    for (const sx of [-1.1, 1.1]) {
+      const pod = new THREE.Mesh(new THREE.BoxGeometry(0.34, 1.24, 0.34), mats.darkSteel);
+      pod.position.set(sx, 0.62, 0);
+      pod.castShadow = true;
+      g.add(pod);
+      const glow = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.32, 0.38), mats.neonTrimPink);
+      glow.position.set(sx, 1.05, 0);
+      g.add(glow);
+    }
+    const barTop = new THREE.Mesh(new THREE.BoxGeometry(2.1, 0.16, 0.14), mats.neonTrimPink);
+    barTop.position.set(0, 1.04, 0);
+    g.add(barTop);
+    const barMid = new THREE.Mesh(new THREE.BoxGeometry(2.1, 0.14, 0.12), mats.neonTrimCyan);
+    barMid.position.set(0, 0.56, 0);
+    g.add(barMid);
+    const basePlate = new THREE.Mesh(new THREE.BoxGeometry(2.45, 0.18, 0.38), mats.concrete);
+    basePlate.position.y = 0.09;
+    g.add(basePlate);
+  } else {
+    // Level 1 (Delhi Central): Classic Indian Railways striped steel level-crossing barricade
+    for (const sx of [-1.05, 1.05]) {
+      const base = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.18, 0.42), mats.concrete);
+      base.position.set(sx, 0.09, 0);
+      base.castShadow = true;
+      base.receiveShadow = true;
+      g.add(base);
 
-    const post = new THREE.Mesh(new THREE.BoxGeometry(0.14, 1.18, 0.14), mats.darkSteel);
-    post.position.set(sx, 0.68, 0);
-    post.castShadow = true;
-    g.add(post);
+      const post = new THREE.Mesh(new THREE.BoxGeometry(0.14, 1.18, 0.14), mats.darkSteel);
+      post.position.set(sx, 0.68, 0);
+      post.castShadow = true;
+      g.add(post);
 
-    const cap = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.08, 0.18), mats.amberBeacon);
-    cap.position.set(sx, 1.29, 0);
-    g.add(cap);
+      const cap = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.08, 0.18), mats.amberBeacon);
+      cap.position.set(sx, 1.29, 0);
+      g.add(cap);
+    }
+    const bar = new THREE.Mesh(new THREE.BoxGeometry(2.38, 0.56, 0.16), mats.lowHazard);
+    bar.position.set(0, 0.88, 0.06);
+    bar.castShadow = true;
+    bar.receiveShadow = true;
+    g.add(bar);
   }
-  const bar = new THREE.Mesh(new THREE.BoxGeometry(2.38, 0.56, 0.16), mats.lowHazard);
-  bar.position.set(0, 0.88, 0.06);
-  bar.castShadow = true;
-  bar.receiveShadow = true;
-  g.add(bar);
 
   const shadow = new THREE.Mesh(new THREE.PlaneGeometry(2.9, 1.05), mats.shadowPlane);
   shadow.rotation.x = -Math.PI / 2;
@@ -1005,36 +1326,99 @@ export function createLowBarrierGroup(mats: SharedMaterials): THREE.Group {
   return g;
 }
 
-export function createHighBarrierGroup(mats: SharedMaterials): THREE.Group {
+export function createHighBarrierGroup(mats: SharedMaterials, variant = 0): THREE.Group {
   const g = new THREE.Group();
+  const v = ((variant % 5) + 5) % 5;
+
   for (const sx of [-1.18, 1.18]) {
     const foot = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.22, 0.46), mats.concrete);
     foot.position.set(sx, 0.11, 0);
     foot.castShadow = true;
     g.add(foot);
 
-    const col = new THREE.Mesh(new THREE.BoxGeometry(0.16, 2.9, 0.16), mats.darkSteel);
+    const colMat = v === 3 ? mats.timberMat : v === 2 ? mats.rustedSteel : mats.darkSteel;
+    const col = new THREE.Mesh(new THREE.BoxGeometry(v === 3 ? 0.26 : 0.16, 2.95, v === 3 ? 0.26 : 0.16), colMat);
     col.position.set(sx, 1.56, 0);
     col.castShadow = true;
     g.add(col);
   }
-  const beam = new THREE.Mesh(new THREE.BoxGeometry(2.58, 0.86, 0.22), mats.highHazard);
-  beam.position.set(0, 2.52, 0);
-  beam.castShadow = true;
-  beam.receiveShadow = true;
-  g.add(beam);
 
-  for (const sx of [-1, 1]) {
-    const brace = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.65, 0.08), mats.darkSteel);
-    brace.position.set(sx * 0.96, 1.98, 0);
-    brace.rotation.z = sx * 0.72;
-    g.add(brace);
+  if (v === 1) {
+    // Level 2 (Konkan Coast): Heavy yellow steel coastal crane boom overhead
+    const boom = new THREE.Mesh(new THREE.BoxGeometry(2.72, 0.72, 0.34), mats.highHazard);
+    boom.position.set(0, 2.55, 0);
+    boom.castShadow = true;
+    g.add(boom);
+    const truss = new THREE.Mesh(new THREE.BoxGeometry(2.55, 0.14, 0.38), mats.darkSteel);
+    truss.position.set(0, 2.15, 0);
+    g.add(truss);
+    for (const bx of [-0.95, 0, 0.95]) {
+      const lamp = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.1, 0.42), mats.neonTrimCyan);
+      lamp.position.set(bx, 2.95, 0);
+      g.add(lamp);
+    }
+  } else if (v === 2) {
+    // Level 3 (Thar Desert): Solar-panel maintenance rig frame
+    const panelMat = new THREE.MeshPhysicalMaterial({ color: 0x1d4ed8, roughness: 0.14, metalness: 0.78, clearcoat: 1.0 });
+    const panel = new THREE.Mesh(new THREE.BoxGeometry(2.58, 0.92, 0.18), panelMat);
+    panel.position.set(0, 2.52, 0);
+    panel.rotation.x = 0.28;
+    panel.castShadow = true;
+    g.add(panel);
+    const frame = new THREE.Mesh(new THREE.BoxGeometry(2.68, 0.12, 0.24), mats.brushedSteel);
+    frame.position.set(0, 2.06, 0);
+    g.add(frame);
+  } else if (v === 3) {
+    // Level 4 (Himalayan Pass): Timber snow-shed avalanche beam with hanging icicles
+    const log = new THREE.Mesh(new THREE.BoxGeometry(2.76, 0.78, 0.42), mats.timberMat);
+    log.position.set(0, 2.55, 0);
+    log.castShadow = true;
+    g.add(log);
+    const snowRoof = new THREE.Mesh(
+      new THREE.BoxGeometry(2.84, 0.22, 0.48),
+      new THREE.MeshStandardMaterial({ color: 0xf1f5f9, roughness: 0.85 })
+    );
+    snowRoof.position.set(0, 3.02, 0);
+    g.add(snowRoof);
+    const iceMat = new THREE.MeshPhysicalMaterial({ color: 0xbae6fd, roughness: 0.1, transparent: true, opacity: 0.85 });
+    for (let ix = -1.0; ix <= 1.0; ix += 0.4) {
+      const icicle = new THREE.Mesh(new THREE.ConeGeometry(0.06, 0.34, 5), iceMat);
+      icicle.rotation.x = Math.PI;
+      icicle.position.set(ix, 2.02, 0.14);
+      g.add(icicle);
+    }
+  } else if (v === 4) {
+    // Level 5+ (Mumbai Harbour): Illuminated container gantry crossbeam
+    const beam = new THREE.Mesh(new THREE.BoxGeometry(2.72, 0.82, 0.36), mats.darkSteel);
+    beam.position.set(0, 2.52, 0);
+    beam.castShadow = true;
+    g.add(beam);
+    const stripC = new THREE.Mesh(new THREE.BoxGeometry(2.58, 0.14, 0.42), mats.neonTrimCyan);
+    stripC.position.set(0, 2.86, 0);
+    g.add(stripC);
+    const stripP = new THREE.Mesh(new THREE.BoxGeometry(2.58, 0.14, 0.42), mats.neonTrimPink);
+    stripP.position.set(0, 2.16, 0);
+    g.add(stripP);
+  } else {
+    // Level 1 (Delhi Central): Overhead junction hazard gantry beam
+    const beam = new THREE.Mesh(new THREE.BoxGeometry(2.58, 0.86, 0.22), mats.highHazard);
+    beam.position.set(0, 2.52, 0);
+    beam.castShadow = true;
+    beam.receiveShadow = true;
+    g.add(beam);
+    for (const sx of [-1, 1]) {
+      const brace = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.65, 0.08), mats.darkSteel);
+      brace.position.set(sx * 0.96, 1.98, 0);
+      brace.rotation.z = sx * 0.72;
+      g.add(brace);
+    }
+    for (const bx of [-0.95, 0.95]) {
+      const beacon = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.11, 0.14, 12), mats.amberBeacon);
+      beacon.position.set(bx, 3.02, 0);
+      g.add(beacon);
+    }
   }
-  for (const bx of [-0.95, 0.95]) {
-    const beacon = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.11, 0.14, 12), mats.amberBeacon);
-    beacon.position.set(bx, 3.02, 0);
-    g.add(beacon);
-  }
+
   const shadow = new THREE.Mesh(new THREE.PlaneGeometry(3.0, 1.1), mats.shadowPlane);
   shadow.rotation.x = -Math.PI / 2;
   shadow.position.set(0, 0.03, 0);
@@ -1233,30 +1617,133 @@ export function createPowerupGroup(icon: string, colorHex: string, mats: SharedM
 
 export function createOHEMastGroup(mats: SharedMaterials): THREE.Group {
   const g = new THREE.Group();
-  const trackHalfSpan = 5.4;
-  const height = 6.2;
+  const trackHalfSpan = 5.45;
+  const height = 6.35;
+
   for (const sx of [-trackHalfSpan, trackHalfSpan]) {
-    const base = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.45, 0.62), mats.concrete);
-    base.position.set(sx, 0.22, 0);
+    const base = new THREE.Mesh(new THREE.BoxGeometry(0.76, 0.56, 0.76), mats.concrete);
+    base.position.set(sx, 0.28, 0);
     g.add(base);
-    const mast = new THREE.Mesh(new THREE.BoxGeometry(0.26, height, 0.26), mats.darkSteel);
+    // Galvanized H-beam steel mast
+    const mast = new THREE.Mesh(new THREE.BoxGeometry(0.28, height, 0.28), mats.darkSteel);
     mast.position.set(sx, height / 2 + 0.15, 0);
     mast.castShadow = true;
     g.add(mast);
+    // Side warning chevron plate near base
+    const warn = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.58, 0.32), mats.yellowSafety);
+    warn.position.set(sx, 1.6, 0);
+    g.add(warn);
   }
-  const topBeam = new THREE.Mesh(new THREE.BoxGeometry(trackHalfSpan * 2 + 0.4, 0.22, 0.22), mats.darkSteel);
-  topBeam.position.set(0, height - 0.15, 0);
+  // Upper & lower lattice portal beams
+  const topBeam = new THREE.Mesh(new THREE.BoxGeometry(trackHalfSpan * 2 + 0.5, 0.22, 0.24), mats.darkSteel);
+  topBeam.position.set(0, height - 0.12, 0);
   g.add(topBeam);
-  const lowBeam = new THREE.Mesh(new THREE.BoxGeometry(trackHalfSpan * 2 + 0.2, 0.12, 0.16), mats.darkSteel);
-  lowBeam.position.set(0, height - 0.58, 0);
+  const lowBeam = new THREE.Mesh(new THREE.BoxGeometry(trackHalfSpan * 2 + 0.3, 0.14, 0.16), mats.darkSteel);
+  lowBeam.position.set(0, height - 0.68, 0);
   g.add(lowBeam);
+
+  // Diagonal lattice truss struts between top & lower portal beams
+  for (let tx = -4.5; tx <= 4.5; tx += 1.5) {
+    const diag = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.72, 0.06), mats.darkSteel);
+    diag.position.set(tx, height - 0.4, 0);
+    diag.rotation.z = tx % 3 === 0 ? 0.65 : -0.65;
+    g.add(diag);
+  }
+
+  // Per-lane ceramic porcelain 25kV insulators, registration arms & volumetric track floodlights
   for (const lx of [-3.1, 0, 3.1]) {
-    const housing = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.14, 0.3), mats.darkSteel);
-    housing.position.set(lx, height - 0.72, 0);
+    // Ribbed brown ceramic insulator dropping down from portal
+    const ins = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.12, 0.48, 8), mats.insulatorCeramic);
+    ins.position.set(lx, height - 1.0, 0);
+    g.add(ins);
+    const arm = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.06, 0.62), mats.brushedSteel);
+    arm.position.set(lx, height - 1.24, 0);
+    g.add(arm);
+
+    // Overhead warm LED floodlight fixture (clean housing & bulb, no focus cone)
+    const housing = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.14, 0.32), mats.darkSteel);
+    housing.position.set(lx, height - 0.78, 0.28);
     g.add(housing);
-    const bulb = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.08, 0.22), mats.lanternEmissive);
-    bulb.position.set(lx, height - 0.8, 0);
+    const bulb = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.08, 0.24), mats.lanternEmissive);
+    bulb.position.set(lx, height - 0.86, 0.28);
     g.add(bulb);
+  }
+  return g;
+}
+
+/**
+ * Open-world procedural roadside flora & city lamps (zero 404s, pivoted at bottom-center).
+ */
+export function createRoadsidePropGroup(kind: 'broadleaf' | 'palm' | 'cactus' | 'pine' | 'city_light', mats: SharedMaterials): THREE.Group {
+  const g = new THREE.Group();
+  if (kind === 'palm') {
+    const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.26, 6.2, 7), mats.timberMat);
+    trunk.position.y = 3.1;
+    trunk.rotation.z = 0.08;
+    trunk.castShadow = true;
+    g.add(trunk);
+    const frondMat = new THREE.MeshStandardMaterial({ color: 0x2d7a36, roughness: 0.78 });
+    for (let i = 0; i < 6; i++) {
+      const ang = (i / 6) * Math.PI * 2;
+      const frond = new THREE.Mesh(new THREE.ConeGeometry(0.55, 2.8, 4), frondMat);
+      frond.position.set(Math.cos(ang) * 1.15 - 0.22, 6.05, Math.sin(ang) * 1.15);
+      frond.rotation.z = -Math.PI / 2.3;
+      frond.rotation.y = -ang;
+      g.add(frond);
+    }
+  } else if (kind === 'pine') {
+    const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.28, 2.2, 7), mats.timberMat);
+    trunk.position.y = 1.1;
+    g.add(trunk);
+    const pineMat = new THREE.MeshStandardMaterial({ color: 0x1e4d38, roughness: 0.88 });
+    const snowMat = new THREE.MeshStandardMaterial({ color: 0xeef2f6, roughness: 0.85 });
+    for (let i = 0; i < 3; i++) {
+      const cone = new THREE.Mesh(new THREE.ConeGeometry(1.75 - i * 0.38, 2.8, 7), pineMat);
+      cone.position.y = 2.6 + i * 1.65;
+      cone.castShadow = true;
+      g.add(cone);
+      const cap = new THREE.Mesh(new THREE.ConeGeometry(0.95 - i * 0.22, 0.9, 7), snowMat);
+      cap.position.y = 3.6 + i * 1.65;
+      g.add(cap);
+    }
+  } else if (kind === 'cactus') {
+    const cMat = new THREE.MeshStandardMaterial({ color: 0x4d7c41, roughness: 0.82 });
+    const body = new THREE.Mesh(new THREE.CapsuleGeometry(0.26, 2.8, 5, 8), cMat);
+    body.position.y = 1.65;
+    g.add(body);
+    const arm = new THREE.Mesh(new THREE.CapsuleGeometry(0.18, 0.95, 4, 6), cMat);
+    arm.position.set(0.45, 2.25, 0);
+    arm.rotation.z = -0.7;
+    g.add(arm);
+  } else if (kind === 'city_light') {
+    const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.14, 6.2, 8), mats.darkSteel);
+    pole.position.y = 3.1;
+    g.add(pole);
+    const arm = new THREE.Mesh(new THREE.BoxGeometry(1.6, 0.1, 0.12), mats.darkSteel);
+    arm.position.set(0.75, 6.1, 0);
+    g.add(arm);
+    const lamp = new THREE.Mesh(new THREE.BoxGeometry(0.48, 0.1, 0.28), mats.lanternEmissive);
+    lamp.position.set(1.4, 6.02, 0);
+    g.add(lamp);
+  } else {
+    // Lush Indian broadleaf Neem / Banyan tree
+    const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.36, 2.8, 7), mats.timberMat);
+    trunk.position.y = 1.4;
+    trunk.castShadow = true;
+    g.add(trunk);
+    const leafA = new THREE.MeshStandardMaterial({ color: 0x3b6e28, roughness: 0.88 });
+    const leafB = new THREE.MeshStandardMaterial({ color: 0x4f8a36, roughness: 0.84 });
+    const crown1 = new THREE.Mesh(new THREE.DodecahedronGeometry(1.65, 1), leafA);
+    crown1.position.set(0, 3.8, 0);
+    crown1.scale.set(1.15, 0.9, 1.05);
+    crown1.castShadow = true;
+    g.add(crown1);
+    const crown2 = new THREE.Mesh(new THREE.DodecahedronGeometry(1.1, 1), leafB);
+    crown2.position.set(0.85, 4.4, 0.35);
+    g.add(crown2);
+    const crown3 = new THREE.Mesh(new THREE.DodecahedronGeometry(1.0, 1), leafB);
+    crown3.position.set(-0.78, 3.55, -0.35);
+    g.add(crown3);
   }
   return g;
 }
