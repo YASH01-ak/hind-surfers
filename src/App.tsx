@@ -1046,7 +1046,8 @@ export default function App() {
               {/* Subtle Secondary Utility Strip */}
               <div className="flex items-center justify-between gap-2 px-1 flex-wrap">
                 <div className="flex items-center gap-1.5">
-                  {Object.values(DIFFICULTIES).map((diff) => {
+                  {Object.keys(DIFFICULTIES).map((key) => {
+                    const diff = DIFFICULTIES[key];
                     const isSel = selectedDifficulty.id === diff.id;
                     return (
                       <button

@@ -160,18 +160,19 @@ export class GameEngine {
   }
 
   seedPreviewScene() {
-    // Keep the exact selected train grounded directly on the unobstructed LEFT track (drawer sits on right).
+    // Showcase flanking trains on left & right tracks with a clear coin-lined center gap!
     const cfg = TRAINS.find((t) => t.id === this.selectedTrainId) || TRAINS[0];
+    const tLen = 12 * cfg.lengthFactor;
     this.objs = [
-      { t: 'train', l: -1, z: 12, len: 12 * cfg.lengthFactor, trainId: cfg.id, speedBonus: 0 },
-      { t: 'low', l: 0, z: 32, len: 0.8, variant: getObstacleVariantForLevel(this.level) },
-      { t: 'coin', l: 0, z: 12, len: 0 },
-      { t: 'coin', l: 0, z: 15, len: 0 },
-      { t: 'coin', l: 0, z: 18, len: 0 },
-      { t: 'coin', l: 0, z: 21, len: 0 },
-      { t: 'diamond', l: 0, z: 27, len: 0.8, y: 0.45 },
-      { t: 'spring', l: 1, z: 18, len: 0.9 },
-      { t: 'powerup', pType: 'jetpack', icon: '🚀', color: '#38bdf8', l: 1, z: 26, len: 0.8 }
+      { t: 'train', l: -1, z: 14, len: tLen, trainId: cfg.id, speedBonus: 0 },
+      { t: 'train', l: 1, z: 18, len: tLen, trainId: cfg.id, speedBonus: 0 },
+      { t: 'coin', l: 0, z: 11, len: 0 },
+      { t: 'coin', l: 0, z: 14, len: 0 },
+      { t: 'coin', l: 0, z: 17, len: 0 },
+      { t: 'coin', l: 0, z: 20, len: 0 },
+      { t: 'coin', l: 0, z: 23, len: 0 },
+      { t: 'diamond', l: 0, z: 28, len: 0.8, y: 0.45 },
+      { t: 'powerup', pType: 'jetpack', icon: '🚀', color: '#38bdf8', l: 0, z: 36, len: 0.8 }
     ];
   }
 
@@ -445,29 +446,37 @@ export class GameEngine {
     this.reset(false);
     this.state = 'play';
 
-    // Opening coin ribbon straight ahead in center lane for instant dopamine
-    this.spawnCoinLine(0, 10, 5);
+    // Opening coin ribbon straight down the open center gap between two flanking trains!
+    this.spawnCoinLine(0, 10, 7);
 
-    // Dynamically load and spawn the EXACT selected train model immediately inside Live gameplay!
+    // Dynamically load and spawn twin selected trains immediately on outer tracks with a clean center pass-through gap
     const selectedCfg = TRAINS.find((t) => t.id === this.selectedTrainId) || TRAINS[0];
+    const openTrainLen = 11 * selectedCfg.lengthFactor;
+    const openSpeedBonus = this.difficulty.trainSpeed * 0.45 * (selectedCfg.speedRating / 7);
+    this.objs.push({
+      t: 'train',
+      l: -1,
+      z: 36,
+      len: openTrainLen,
+      trainId: selectedCfg.id,
+      speedBonus: openSpeedBonus
+    });
     this.objs.push({
       t: 'train',
       l: 1,
-      z: 44,
-      len: 12 * selectedCfg.lengthFactor,
+      z: 36,
+      len: openTrainLen,
       trainId: selectedCfg.id,
-      speedBonus: this.difficulty.trainSpeed * (selectedCfg.speedRating / 7)
+      speedBonus: openSpeedBonus
     });
-    // Opening barricade gauntlet spaced generously for clean jumps & slides!
+    // Friendly follow-up barricade well past the train gap so player gets an instant smooth rush
     const v0 = getObstacleVariantForLevel(this.level);
-    this.objs.push({ t: 'low', l: -1, z: 28, len: 0.8, variant: v0 });
-    this.objs.push({ t: 'high', l: 0, z: 28, len: 0.8, variant: v0 });
-    this.objs.push({ t: 'low', l: 0, z: 54, len: 0.8, variant: v0 });
-    this.objs.push({ t: 'high', l: -1, z: 54, len: 0.8, variant: v0 });
-    this.objs.push({ t: 'low', l: -1, z: 78, len: 0.8, variant: v0 });
-    this.objs.push({ t: 'low', l: 0, z: 78, len: 0.8, variant: v0 });
-    this.objs.push({ t: 'high', l: 1, z: 78, len: 0.8, variant: v0 });
-    this.spawnTimer = Math.max(24, this.speed * 1.15);
+    const afterGapZ = 36 + openTrainLen + 14;
+    this.objs.push({ t: 'low', l: -1, z: afterGapZ, len: 0.8, variant: v0 });
+    this.objs.push({ t: 'high', l: 1, z: afterGapZ, len: 0.8, variant: v0 });
+    this.spawnCoinLine(0, afterGapZ - 4, 4);
+
+    this.spawnTimer = Math.max(20, this.speed * 0.85) + openTrainLen * 0.4;
     this.firstTrainSpawned = true;
     sounds.playTrainHorn();
 
@@ -508,6 +517,16 @@ export class GameEngine {
     }
   }
 
+  private isLaneClear(lane: number, startZ: number, endZ: number): boolean {
+    for (let i = 0; i < this.objs.length; i++) {
+      const o = this.objs[i];
+      if (o.d || o.l !== lane) continue;
+      if (o.t !== 'train' && o.t !== 'low' && o.t !== 'high' && o.t !== 'signal') continue;
+      if (o.z < endZ && o.z + o.len > startZ) return false;
+    }
+    return true;
+  }
+
   spawn() {
     const L = [-1, 0, 1].sort(() => Math.random() - 0.5);
     const r = Math.random();
@@ -524,110 +543,130 @@ export class GameEngine {
         : this.level === 2
         ? ['city_metro', 'double_decker', 'cargo_freight', 'steam_loco', 'hazard_tanker']
         : ['city_metro', 'double_decker'];
-    const levelPool = TRAINS.filter((t) => allowedIds.includes(t.id));
+    const levelPool = TRAINS.filter((t) => allowedIds.indexOf(t.id) !== -1);
 
-    // Speed-scaled minimum gap matching a full jump arc + clean landing/reaction margin
-    const minJumpGap = Math.max(20, this.speed * 0.9 + 4.0);
+    // Speed-scaled minimum gap so player always has clean room to pass through or jump/slide
+    const minJumpGap = Math.max(18, this.speed * 0.8 + 3.5);
+    const pickTrainCfg = (forceSelected: boolean) => {
+      const selectedCfg = TRAINS.find((t) => t.id === this.selectedTrainId) || TRAINS[0];
+      if (this.trainSpawnMode === 'favorite' || forceSelected || levelPool.length === 0) {
+        return selectedCfg;
+      }
+      return levelPool[Math.floor(Math.random() * levelPool.length)];
+    };
 
-    // High-density barricade + train waves (hard & challenging, with proper jumpable spacing!)
-    const trainChance = Math.min(0.46, 0.3 + (this.level - 1) * 0.04);
+    // High train frequency with GUARANTEED open pass-through gap (no 3-lane deadlocks!)
+    const trainChance = Math.min(0.8, 0.62 + (this.level - 1) * 0.04);
     const forceFirstTrain = !this.firstTrainSpawned;
     if (forceFirstTrain || r < trainChance) {
-      const twinChance = Math.min(0.75, 0.42 + (this.level - 1) * 0.08);
-      const trainCount = !forceFirstTrain && Math.random() < twinChance ? 2 : 1;
-      const selectedCfg = TRAINS.find((t) => t.id === this.selectedTrainId) || TRAINS[0];
-      for (let i = 0; i < trainCount; i++) {
-        // Strict selected-train spawning: in default 'favorite' mode, 100% of trains match the exact selected model & logo.
-        const picked =
-          this.trainSpawnMode === 'favorite' || (forceFirstTrain && i === 0)
-            ? selectedCfg
-            : levelPool[Math.floor(Math.random() * levelPool.length)];
-        this.firstTrainSpawned = true;
-        const len = (9 + Math.random() * 8) * picked.lengthFactor;
-        maxLen = Math.max(maxLen, len);
-        this.objs.push({
-          t: 'train',
-          l: L[i],
-          z,
-          len,
-          trainId: picked.id,
-          speedBonus: this.difficulty.trainSpeed * (Math.random() < 0.72 ? 1 : 0) * (picked.speedRating / 7) * (1 + (this.level - 1) * 0.09)
-        });
-        if (Math.random() < 0.32) sounds.playTrainHorn();
-      }
-      if (trainCount === 1) {
-        // Pair every solo train with jump/slide barricades cleanly aligned on the other lanes
-        const b1: 'low' | 'high' = Math.random() < 0.58 ? 'low' : 'high';
-        const b2: 'low' | 'high' = Math.random() < 0.5 ? 'low' : 'high';
-        this.objs.push({ t: b1, l: L[1], z, len: 0.8, variant: obsVariant });
-        if (Math.random() < 0.82) {
-          this.objs.push({ t: b2, l: L[2], z, len: 0.8, variant: obsVariant });
+      const patternRoll = Math.random();
+      const useCenterGap = patternRoll < 0.45;
+      const useSideGap = !useCenterGap && patternRoll < 0.72;
+      const trainCount = !forceFirstTrain && (useCenterGap || useSideGap) ? 2 : 1;
+
+      if (trainCount === 2) {
+        // Choose flanking outer tracks (-1, 1) for a center gap, or adjacent pair for a side gap
+        const gapLane = useCenterGap ? 0 : Math.random() < 0.5 ? -1 : 1;
+        const trainLanes = [-1, 0, 1].filter((ln) => ln !== gapLane);
+        const pickedA = pickTrainCfg(false);
+        const pickedB = this.trainSpawnMode === 'favorite' ? pickedA : pickTrainCfg(false);
+        const isMoving = Math.random() < 0.55;
+        // Synchronize speed on twin trains so one doesn't swallow the gap prematurely
+        const sharedSpeed = isMoving
+          ? this.difficulty.trainSpeed *
+            0.78 *
+            (pickedA.speedRating / 7) *
+            (1 + (this.level - 1) * 0.06)
+          : 0;
+        const lenA = (8.5 + Math.random() * 6.5) * pickedA.lengthFactor;
+        const lenB = (8.5 + Math.random() * 6.5) * pickedB.lengthFactor;
+        let placed = 0;
+
+        const candidates: Array<{ lane: number; cfg: typeof pickedA; len: number }> = [
+          { lane: trainLanes[0], cfg: pickedA, len: lenA },
+          { lane: trainLanes[1], cfg: pickedB, len: lenB }
+        ];
+        for (let ci = 0; ci < candidates.length; ci++) {
+          const c = candidates[ci];
+          if (this.isLaneClear(c.lane, z - 8, z + c.len + 10)) {
+            this.objs.push({
+              t: 'train',
+              l: c.lane,
+              z,
+              len: c.len,
+              trainId: c.cfg.id,
+              speedBonus: sharedSpeed
+            });
+            maxLen = Math.max(maxLen, c.len);
+            placed++;
+          }
         }
-        if (b1 === 'low') this.spawnCoinArc(L[1], z - 3.2);
-        else this.spawnCoinLine(L[1], z + 2.5, 4);
+        if (placed > 0) {
+          this.firstTrainSpawned = true;
+          if (Math.random() < 0.42) sounds.playTrainHorn();
+          // Keep the gap lane 100% OPEN and line it with coins so the path is unmistakable!
+          this.spawnCoinLine(gapLane, z - 2, Math.min(7, Math.max(4, Math.floor(maxLen / 2.6))));
+        }
       } else {
-        // Twin trains: guard the 3rd lane with a jumpable or slideable barricade 75% of the time!
-        if (Math.random() < 0.75) {
+        // Single train + guaranteed open middle/gap lane + optional jump/slide barricade on the 3rd lane
+        const trainLane = L[0];
+        const gapLane = L[1];
+        const extraLane = L[2];
+        const picked = pickTrainCfg(forceFirstTrain);
+        const len = (9 + Math.random() * 7) * picked.lengthFactor;
+        const speedBonus =
+          Math.random() < 0.55
+            ? this.difficulty.trainSpeed *
+              0.72 *
+              (picked.speedRating / 7) *
+              (1 + (this.level - 1) * 0.06)
+            : 0;
+        if (this.isLaneClear(trainLane, z - 8, z + len + 10)) {
+          this.objs.push({
+            t: 'train',
+            l: trainLane,
+            z,
+            len,
+            trainId: picked.id,
+            speedBonus
+          });
+          maxLen = Math.max(maxLen, len);
+          this.firstTrainSpawned = true;
+          if (Math.random() < 0.4) sounds.playTrainHorn();
+        }
+        // Always keep gapLane completely clear with coins guiding the player through!
+        this.spawnCoinLine(gapLane, z, Math.min(6, Math.max(4, Math.floor(len / 2.8))));
+        if (Math.random() < 0.65 && this.isLaneClear(extraLane, z - 5, z + 6)) {
           const bType: 'low' | 'high' = Math.random() < 0.55 ? 'low' : 'high';
-          this.objs.push({ t: bType, l: L[2], z, len: 0.8, variant: obsVariant });
-          if (bType === 'low') this.spawnCoinArc(L[2], z - 3.2);
-        } else {
-          this.spawnCoinLine(L[2], z, 5);
+          this.objs.push({ t: bType, l: extraLane, z, len: 0.8, variant: obsVariant });
+          if (bType === 'low') this.spawnCoinArc(extraLane, z - 3.2);
         }
       }
-    } else if (r < 0.68) {
-      // Low Barricade Gauntlet (double/triple wall + full jump-arc spaced follow-up row!)
-      const barrierCount = Math.random() < 0.65 ? 3 : 2;
-      for (let i = 0; i < barrierCount; i++) {
-        this.objs.push({ t: 'low', l: L[i], z, len: 0.8, variant: obsVariant });
+    } else if (r < 0.86) {
+      // Barricade wave: ALWAYS leave 1 open pass-through gap lane with coins!
+      const openLane = L[0];
+      const b1: 'low' | 'high' = Math.random() < 0.55 ? 'low' : 'high';
+      const b2: 'low' | 'high' = Math.random() < 0.5 ? 'low' : 'high';
+      if (this.isLaneClear(L[1], z - 4, z + 4)) {
+        this.objs.push({ t: b1, l: L[1], z, len: 0.8, variant: obsVariant });
       }
-      this.spawnCoinArc(L[0], z - 3.4);
-      if (Math.random() < 0.72) {
+      if (this.isLaneClear(L[2], z - 4, z + 4)) {
+        this.objs.push({ t: b2, l: L[2], z, len: 0.8, variant: obsVariant });
+      }
+      this.spawnCoinLine(openLane, z - 1, 5);
+      if (Math.random() < 0.5) {
         const z2 = z + minJumpGap;
-        const mixType: 'low' | 'high' = Math.random() < 0.55 ? 'high' : 'low';
-        this.objs.push({ t: mixType, l: L[0], z: z2, len: 0.8, variant: obsVariant });
-        this.objs.push({ t: Math.random() < 0.5 ? 'low' : 'high', l: L[1], z: z2, len: 0.8, variant: obsVariant });
-        if (Math.random() < 0.6) {
-          this.objs.push({ t: mixType, l: L[2], z: z2, len: 0.8, variant: obsVariant });
-        }
-        maxLen = Math.max(maxLen, minJumpGap);
-      } else {
-        this.spawnCoinLine(L[2], z + 3, 4);
-      }
-    } else if (r < 0.83) {
-      // Overhead Slide Barricade Wall + full jump-arc spaced follow-up barrier!
-      const allHigh = Math.random() < 0.55;
-      if (allHigh) {
-        [-1, 0, 1].forEach((l) => this.objs.push({ t: 'high', l, z, len: 0.8, variant: obsVariant }));
-      } else {
-        this.objs.push({ t: 'high', l: L[0], z, len: 0.8, variant: obsVariant });
-        this.objs.push({ t: 'high', l: L[1], z, len: 0.8, variant: obsVariant });
-        this.objs.push({ t: 'low', l: L[2], z, len: 0.8, variant: obsVariant });
-      }
-      if (Math.random() < 0.68) {
-        const z2 = z + minJumpGap;
-        this.objs.push({ t: 'low', l: L[0], z: z2, len: 0.8, variant: obsVariant });
-        this.objs.push({ t: 'low', l: L[1], z: z2, len: 0.8, variant: obsVariant });
-        if (Math.random() < 0.55) {
-          this.objs.push({ t: 'high', l: L[2], z: z2, len: 0.8, variant: obsVariant });
-        }
+        this.objs.push({ t: 'low', l: openLane, z: z2, len: 0.8, variant: obsVariant });
+        this.objs.push({ t: 'high', l: L[1], z: z2, len: 0.8, variant: obsVariant });
+        this.spawnCoinArc(openLane, z2 - 3.2);
         maxLen = Math.max(maxLen, minJumpGap);
       }
     } else if (r < 0.91) {
-      // Hard Slalom: Signal posts + mixed jump/slide barricades across lanes (cleanly spaced!)
-      const sigCount = Math.random() < 0.55 ? 2 : 1;
-      for (let i = 0; i < sigCount; i++) {
-        this.objs.push({ t: 'signal', l: L[i], z, len: 0.75 });
-      }
+      // Signal post slalom + guaranteed open coin gap lane
+      this.objs.push({ t: 'signal', l: L[0], z, len: 0.75 });
       this.objs.push({ t: Math.random() < 0.55 ? 'low' : 'high', l: L[2], z, len: 0.8, variant: obsVariant });
-      if (sigCount === 1) {
-        const z2 = z + minJumpGap;
-        this.objs.push({ t: 'low', l: L[1], z: z2, len: 0.8, variant: obsVariant });
-        this.objs.push({ t: 'high', l: L[0], z: z2, len: 0.8, variant: obsVariant });
-        maxLen = Math.max(maxLen, minJumpGap);
-      }
-      this.spawnCoinLine(L[2], z + 3, 4);
-    } else if (r < 0.945) {
+      this.spawnCoinLine(L[1], z - 1, 5);
+    } else if (r < 0.95) {
       const pTypes: Array<{ type: 'magnet' | 'multiplier' | 'boots' | 'jetpack' | 'shield'; icon: string; color: string }> = [
         { type: 'magnet', icon: '🧲', color: '#ff9933' },
         { type: 'multiplier', icon: '🪙', color: '#f59e0b' },
@@ -638,26 +677,25 @@ export class GameEngine {
       const pChoice = pTypes[Math.floor(Math.random() * pTypes.length)];
       this.objs.push({ t: 'powerup', pType: pChoice.type, icon: pChoice.icon, color: pChoice.color, l: L[0], z, len: 0.8 });
       this.objs.push({ t: 'low', l: L[1], z, len: 0.8, variant: obsVariant });
-      this.objs.push({ t: 'high', l: L[2], z, len: 0.8, variant: obsVariant });
-      this.spawnCoinLine(L[0], z + 3, 4);
-    } else if (r < 0.97) {
+      this.spawnCoinLine(L[2], z, 4);
+    } else if (r < 0.975) {
       this.objs.push({ t: 'mystery', l: L[0], z, len: 0.9, icon: '🎁', color: '#facc15' });
       this.objs.push({ t: 'high', l: L[1], z, len: 0.8, variant: obsVariant });
-      this.objs.push({ t: 'low', l: L[2], z, len: 0.8, variant: obsVariant });
-    } else if (r < 0.985) {
+      this.spawnCoinLine(L[2], z, 4);
+    } else if (r < 0.99) {
       this.objs.push({ t: 'spring', l: L[0], z, len: 0.95 });
       this.objs.push({ t: 'low', l: L[1], z, len: 0.8, variant: obsVariant });
-      this.objs.push({ t: 'low', l: L[2], z, len: 0.8, variant: obsVariant });
       this.spawnCoinArc(L[0], z + 2);
     } else {
       this.objs.push({ t: 'diamond', l: L[0], z, len: 0.8, y: 0.45 });
       this.objs.push({ t: 'high', l: L[1], z, len: 0.8, variant: obsVariant });
-      this.objs.push({ t: 'low', l: L[2], z, len: 0.8, variant: obsVariant });
+      this.spawnCoinLine(L[2], z, 4);
     }
 
-    // Always leave at least a full jump-arc + landing margin between waves
-    const levelPace = Math.max(0.84, 1 - (this.level - 1) * 0.04);
-    this.spawnTimer = (this.speed * 0.92 + 5.5 + Math.random() * 4.0) * levelPace + maxLen;
+    // Always preserve a clear pass-through gap after every train/obstacle wave
+    const levelPace = Math.max(0.86, 1 - (this.level - 1) * 0.03);
+    const minPassGap = Math.max(15, this.speed * 0.72);
+    this.spawnTimer = maxLen + (minPassGap + Math.random() * 5.0) * levelPace;
   }
 
   spawnCoinLine(lane: number, startZ: number, count: number, elevation = 0) {

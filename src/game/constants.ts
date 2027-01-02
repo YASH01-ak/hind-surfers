@@ -569,9 +569,13 @@ export const TRAINS: TrainConfig[] = [
   }
 ];
 
-export const TRAIN_MAP: Record<TrainId, TrainConfig> = Object.fromEntries(
-  TRAINS.map((t) => [t.id, t])
-) as Record<TrainId, TrainConfig>;
+export const TRAIN_MAP: Record<TrainId, TrainConfig> = (() => {
+  const map = {} as Record<TrainId, TrainConfig>;
+  for (let i = 0; i < TRAINS.length; i++) {
+    map[TRAINS[i].id] = TRAINS[i];
+  }
+  return map;
+})();
 
 export const TRAIN_BRANDING: Record<TrainId, { code: string; label: string; motto: string }> = {
   city_metro: { code: 'CM-01', label: 'CITY METRO', motto: 'URBAN EXPRESS' },

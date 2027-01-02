@@ -453,7 +453,7 @@ export class Fallback2DRenderer {
         const x = this.X(sd * 2.88, zz);
         const y = this.Y(zz);
         const baseHex = pal[(hash >>> 8) % pal.length];
-        ctx.fillStyle = '#' + baseHex.toString(16).padStart(6, '0');
+        ctx.fillStyle = '#' + ('000000' + baseHex.toString(16)).slice(-6);
         ctx.fillRect(x - bw / 2, y - bh, bw, bh);
         if (theme.particleMode === 'snow') {
           ctx.fillStyle = 'rgba(248,250,252,0.88)';
