@@ -1,4 +1,5 @@
 import { Character, GameObject, ThemeConfig, WorldZoneConfig } from './types';
+import { TRAIN_BRANDING, TRAIN_MAP } from './constants';
 
 interface FallbackParticle {
   kind: 'dust' | 'spark' | 'debris';
@@ -299,6 +300,60 @@ export class Fallback2DRenderer {
       ctx.beginPath();
       ctx.ellipse(cx, cy, cw * 0.5, ch, 0, 0, Math.PI * 2);
       ctx.fill();
+    }
+
+    // Creative Sky World Props: Festive Hot Air Balloons, Indian Kites & Soaring Birds
+    const balloonColors = ['#ff6b35', '#06b6d4', '#ec4899', '#10b981'];
+    for (let i = 0; i < 3; i++) {
+      const bx = ((0.14 + i * 0.36 + Math.sin(t * 0.18 + i) * 0.04) % 1) * W;
+      const by = hz * (0.34 + (i % 2) * 0.18) + Math.sin(t * 0.7 + i) * 7 + (hasJetpack ? 16 : 0);
+      const br = Math.max(10, LW * (0.1 + (i % 2) * 0.035));
+      ctx.fillStyle = balloonColors[i % balloonColors.length];
+      ctx.beginPath();
+      ctx.arc(bx, by, br, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#fde047';
+      ctx.fillRect(bx - br * 0.9, by - br * 0.16, br * 1.8, br * 0.32);
+      ctx.strokeStyle = 'rgba(30,20,10,0.65)';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(bx - br * 0.35, by + br * 0.88);
+      ctx.lineTo(bx - br * 0.22, by + br * 1.38);
+      ctx.moveTo(bx + br * 0.35, by + br * 0.88);
+      ctx.lineTo(bx + br * 0.22, by + br * 1.38);
+      ctx.stroke();
+      ctx.fillStyle = '#78350f';
+      ctx.fillRect(bx - br * 0.26, by + br * 1.35, br * 0.52, br * 0.36);
+    }
+
+    // Soaring bird silhouettes
+    ctx.strokeStyle = 'rgba(20,16,32,0.72)';
+    ctx.lineWidth = 1.6;
+    for (let i = 0; i < 5; i++) {
+      const bx = ((0.2 + i * 0.06 + t * 0.045) % 1.2 - 0.1) * W;
+      const by = hz * (0.28 + (i % 3) * 0.07) + Math.sin(t * 3.5 + i) * 4;
+      const flap = Math.sin(t * 7 + i * 1.1) * 4;
+      ctx.beginPath();
+      ctx.moveTo(bx - 8, by + flap);
+      ctx.quadraticCurveTo(bx - 3, by - 4, bx, by);
+      ctx.quadraticCurveTo(bx + 3, by - 4, bx + 8, by + flap);
+      ctx.stroke();
+    }
+
+    // Festive Indian Kites (Patang)
+    const kiteCols = ['#ff595e', '#ffca3a', '#06d6a0'];
+    for (let i = 0; i < 2; i++) {
+      const kx = (i === 0 ? 0.18 : 0.82) * W + Math.sin(t * 1.3 + i * 2) * 14;
+      const ky = hz * (0.55 + i * 0.1) + Math.cos(t * 1.6 + i) * 10;
+      const ks = Math.max(7, LW * 0.06);
+      ctx.fillStyle = kiteCols[i % kiteCols.length];
+      this.poly(kx, ky - ks, kx + ks, ky, kx, ky + ks, kx - ks, ky);
+      ctx.strokeStyle = '#fef08a';
+      ctx.lineWidth = 1.4;
+      ctx.beginPath();
+      ctx.moveTo(kx, ky + ks);
+      ctx.quadraticCurveTo(kx + Math.sin(t * 5 + i) * 8, ky + ks * 2, kx - Math.sin(t * 4 + i) * 6, ky + ks * 3);
+      ctx.stroke();
     }
 
     // Distant mountain peaks & layered skyline silhouette
@@ -637,28 +692,32 @@ export class Fallback2DRenderer {
 
     if (o.t === 'train') {
       const z = Math.max(o.z, 0.2), z2 = z + o.len, s2 = this.S(z2), y2 = this.Y(z2);
-      const w = LW * 0.88 * s, h = LW * 1.62 * s, h2 = LW * 1.62 * s2;
-      const isV = o.trainType === 'vande_bharat';
+      const tCfg = o.trainId ? TRAIN_MAP[o.trainId] : null;
+      const brand = o.trainId ? TRAIN_BRANDING[o.trainId] : null;
+      const w = LW * 0.88 * s, h = LW * 1.62 * s * (tCfg ? tCfg.heightFactor : 1), h2 = LW * 1.62 * s2 * (tCfg ? tCfg.heightFactor : 1);
       const isMoving = (o.speedBonus || 0) > 0;
+      const primCol = tCfg ? tCfg.primaryColor : (o.c ? '#782522' : '#143c6d');
+      const secCol = tCfg ? tCfg.secondaryColor : '#ea8929';
+      const roofCol = tCfg ? tCfg.roofColor : '#aac0d8';
+      const labelText = brand ? brand.label : 'INDIAN RAILWAYS';
       if (o.l !== 0) {
         const e = o.l < 0 ? 1 : -1;
         const xe = x + (e * w) / 2, xf = this.X(o.l + e * 0.44, z2);
-        ctx.fillStyle = isV ? '#aeb8c6' : o.c ? '#6b221f' : '#143c6d';
+        ctx.fillStyle = primCol;
         this.poly(xe, y, xe, y - h, xf, y2 - h2, xf, y2);
       }
-      ctx.fillStyle = isV ? '#dbe2ea' : o.c ? '#c7aeb2' : '#aac0d8';
+      ctx.fillStyle = roofCol;
       this.poly(x - w / 2, y - h, x + w / 2, y - h, this.X(o.l + 0.44, z2), y2 - h2, this.X(o.l - 0.44, z2), y2 - h2);
       const fg = ctx.createLinearGradient(x - w / 2, y - h, x + w / 2, y);
-      fg.addColorStop(0, isV ? '#c8d0da' : o.c ? '#782522' : '#143c6d');
-      fg.addColorStop(0.5, isV ? '#eef1f5' : o.c ? '#ad3a34' : '#2466b0');
-      fg.addColorStop(1, isV ? '#9aa5b5' : o.c ? '#631d1b' : '#11335c');
+      fg.addColorStop(0, primCol);
+      fg.addColorStop(0.55, primCol);
+      fg.addColorStop(1, secCol);
       ctx.fillStyle = fg;
       this.roundedRect(x - w / 2, y - h, w, h, w * 0.06);
-      ctx.fillStyle = isV ? '#2563eb' : '#ea8929';
-      ctx.fillRect(x - w / 2, y - h * 0.36, w, h * 0.1);
+      ctx.fillStyle = secCol;
+      ctx.fillRect(x - w / 2, y - h * 0.36, w, h * 0.11);
       ctx.fillStyle = '#0f172a';
       ctx.fillRect(x - w * 0.4, y - h * 0.92, w * 0.8, h * 0.36);
-      // Diagonal glass specular reflection streak across windshield
       ctx.fillStyle = 'rgba(255,255,255,0.16)';
       this.poly(
         x - w * 0.32, y - h * 0.92,
@@ -666,21 +725,18 @@ export class Fallback2DRenderer {
         x - w * 0.28, y - h * 0.56,
         x - w * 0.39, y - h * 0.56
       );
-      // Dual windshield wiper blades
       ctx.strokeStyle = '#334155';
       ctx.lineWidth = Math.max(1, 1.8 * s);
       ctx.beginPath();
       ctx.moveTo(x - w * 0.18, y - h * 0.57); ctx.lineTo(x - w * 0.08, y - h * 0.82);
       ctx.moveTo(x + w * 0.18, y - h * 0.57); ctx.lineTo(x + w * 0.28, y - h * 0.82);
       ctx.stroke();
-      // Steel cowcatcher grille slats at lower bumper
       ctx.fillStyle = '#1e293b';
       ctx.fillRect(x - w * 0.46, y - h * 0.1, w * 0.92, h * 0.1);
       ctx.fillStyle = '#94a3b8';
       for (let gi = -3; gi <= 3; gi++) {
         ctx.fillRect(x + gi * w * 0.11 - 1, y - h * 0.09, Math.max(1.2, 2.2 * s), h * 0.085);
       }
-      // Subtle lit side passenger windows when viewing angled train side
       if (o.l !== 0) {
         const e = o.l < 0 ? 1 : -1;
         for (let wi = 0; wi < 3; wi++) {
@@ -692,10 +748,10 @@ export class Fallback2DRenderer {
           ctx.fillRect(wx - 2.5 * ts, wy, Math.max(2, 5 * ts), Math.max(3, 0.28 * LW * ts));
         }
       }
-      ctx.fillStyle = isV ? '#1e293b' : '#f8f4ec';
+      ctx.fillStyle = '#f8fafc';
       ctx.font = `bold ${Math.max(6, 9 * s)}px "Titan One", sans-serif`;
       ctx.textAlign = 'center';
-      ctx.fillText(isV ? 'VANDE BHARAT' : 'INDIAN RAILWAYS', x, y - h * 0.42);
+      ctx.fillText(labelText, x, y - h * 0.42);
       ctx.save(); ctx.globalCompositeOperation = 'screen';
       const pulse = isMoving ? 1 + 0.38 * Math.sin(t * 14 + o.z) : 1;
       for (const lx of [x - w * 0.28, x + w * 0.28]) {
@@ -800,6 +856,26 @@ export class Fallback2DRenderer {
       ctx.beginPath(); ctx.ellipse(x, y - 0.22 * LW * s + bounce, rx * 0.92, ry * 0.92, 0, 0, Math.PI * 2); ctx.fill();
       ctx.strokeStyle = '#a7f3d0'; ctx.lineWidth = Math.max(1.5, 2.2 * s);
       ctx.beginPath(); ctx.ellipse(x, y - 0.22 * LW * s + bounce, rx * 0.56, ry * 0.56, 0, 0, Math.PI * 2); ctx.stroke();
+    } else if (o.t === 'skyring') {
+      const r = 0.56 * LW * s, cy = y - (0.58 + (o.y || 1.92) * 0.9) * LW * s + Math.sin(t * 3 + o.z) * 4;
+      ctx.save();
+      ctx.globalCompositeOperation = 'screen';
+      const rg = ctx.createRadialGradient(x, cy, r * 0.4, x, cy, r * 1.4);
+      rg.addColorStop(0, 'rgba(254,240,138,0.45)');
+      rg.addColorStop(1, 'rgba(56,189,248,0)');
+      ctx.fillStyle = rg;
+      this.circle(x, cy, r * 1.4);
+      ctx.restore();
+      ctx.strokeStyle = '#ffd700';
+      ctx.lineWidth = Math.max(3, 7 * s);
+      ctx.beginPath();
+      ctx.arc(x, cy, r, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.strokeStyle = '#38bdf8';
+      ctx.lineWidth = Math.max(1.5, 3 * s);
+      ctx.beginPath();
+      ctx.arc(x, cy, r * 0.78, 0, Math.PI * 2);
+      ctx.stroke();
     } else if (o.t === 'powerup') {
       const r = 0.28 * LW * s, cy = y - 0.7 * LW * s + Math.sin(t * 5 + o.z) * 4;
       ctx.fillStyle = o.color || '#ff9933'; this.circle(x, cy, r * 1.12);

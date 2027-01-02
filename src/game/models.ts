@@ -2285,3 +2285,163 @@ export function createChaserRig(mats: SharedMaterials): PlayerRig {
 
   return rig;
 }
+
+/**
+ * Glowing Golden Aerial Boost Ring for Jetpack Sky Flight.
+ * Players fly straight through for bonus coins, score, combo boost & sparkle burst!
+ */
+export function createSkyRingGroup(mats: SharedMaterials): THREE.Group {
+  const g = new THREE.Group();
+
+  const outerMat = new THREE.MeshStandardMaterial({
+    color: 0xffd700,
+    emissive: 0xff9900,
+    emissiveIntensity: 2.2,
+    metalness: 0.9,
+    roughness: 0.16
+  });
+  const innerMat = new THREE.MeshBasicMaterial({
+    color: 0x38bdf8,
+    transparent: true,
+    opacity: 0.85,
+    blending: THREE.AdditiveBlending
+  });
+
+  const outerRing = new THREE.Mesh(new THREE.TorusGeometry(1.42, 0.16, 12, 32), outerMat);
+  g.add(outerRing);
+
+  const innerRing = new THREE.Mesh(new THREE.TorusGeometry(1.1, 0.06, 8, 28), innerMat);
+  g.add(innerRing);
+
+  // Subtle Tiranga accent beads orbiting the ring
+  const beadColors = [0xff9933, 0xffffff, 0x138808];
+  const beadGroup = new THREE.Group();
+  for (let i = 0; i < 6; i++) {
+    const ang = (i / 6) * Math.PI * 2;
+    const bMat = new THREE.MeshBasicMaterial({ color: beadColors[i % 3] });
+    const bead = new THREE.Mesh(new THREE.OctahedronGeometry(0.14, 0), bMat);
+    bead.position.set(Math.cos(ang) * 1.48, Math.sin(ang) * 1.48, 0);
+    beadGroup.add(bead);
+  }
+  g.add(beadGroup);
+
+  // Central faint energy disc
+  const coreDisc = new THREE.Mesh(
+    new THREE.CircleGeometry(1.02, 24),
+    new THREE.MeshBasicMaterial({
+      color: 0xfef08a,
+      transparent: true,
+      opacity: 0.12,
+      side: THREE.DoubleSide,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false
+    })
+  );
+  g.add(coreDisc);
+
+  // Reuse a dummy metallic anchor reference so GC tracking knows mats
+  g.userData.ringSpinner = beadGroup;
+  g.userData.innerRing = innerRing;
+  g.userData.sharedRef = mats.goldRim;
+  return g;
+}
+
+/**
+ * Festive Hot Air Balloon drifting across the upper skyway.
+ */
+export function createHotAirBalloonGroup(seed = 0): THREE.Group {
+  const g = new THREE.Group();
+  const palettes: Array<[number, number]> = [
+    [0xff6b35, 0xfde047],
+    [0x06b6d4, 0xf8fafc],
+    [0xec4899, 0xfbbf24],
+    [0x10b981, 0xfef08a],
+    [0x8b5cf6, 0xfb7185]
+  ];
+  const [c1, c2] = palettes[seed % palettes.length];
+
+  const envMat1 = new THREE.MeshStandardMaterial({ color: c1, roughness: 0.65, metalness: 0.05 });
+  const envMat2 = new THREE.MeshStandardMaterial({ color: c2, roughness: 0.65, metalness: 0.05 });
+  const basketMat = new THREE.MeshStandardMaterial({ color: 0x78350f, roughness: 0.9 });
+  const burnerMat = new THREE.MeshBasicMaterial({ color: 0xfbbf24 });
+
+  // Multi-tier striped envelope
+  const upper = new THREE.Mesh(new THREE.SphereGeometry(2.6, 14, 12), envMat1);
+  upper.scale.set(1, 1.18, 1);
+  upper.position.y = 3.2;
+  g.add(upper);
+
+  const belt = new THREE.Mesh(new THREE.CylinderGeometry(2.62, 2.35, 1.15, 14, 1, true), envMat2);
+  belt.position.y = 2.65;
+  g.add(belt);
+
+  const cone = new THREE.Mesh(new THREE.ConeGeometry(2.15, 2.6, 12), envMat1);
+  cone.rotation.x = Math.PI;
+  cone.position.y = 0.9;
+  g.add(cone);
+
+  const burner = new THREE.Mesh(new THREE.SphereGeometry(0.32, 8, 6), burnerMat);
+  burner.position.y = -0.55;
+  g.add(burner);
+
+  const basket = new THREE.Mesh(new THREE.BoxGeometry(0.95, 0.85, 0.95), basketMat);
+  basket.position.y = -1.6;
+  g.add(basket);
+
+  return g;
+}
+
+/**
+ * Traditional Indian Patang (Kite) with fluttering ribbon tail.
+ */
+export function createKiteGroup(seed = 0): THREE.Group {
+  const g = new THREE.Group();
+  const colors = [0xff595e, 0xffca3a, 0x06d6a0, 0x3b82f6, 0xf472b6, 0xff9933];
+  const col = colors[seed % colors.length];
+  const kiteMat = new THREE.MeshBasicMaterial({ color: col, side: THREE.DoubleSide });
+  const tailMat = new THREE.MeshBasicMaterial({ color: 0xfef08a, side: THREE.DoubleSide });
+
+  const diamond = new THREE.Mesh(new THREE.PlaneGeometry(1.15, 1.15), kiteMat);
+  diamond.rotation.z = Math.PI / 4;
+  diamond.rotation.x = -0.35;
+  g.add(diamond);
+
+  const tail = new THREE.Mesh(new THREE.PlaneGeometry(0.14, 1.8), tailMat);
+  tail.position.set(0, -1.25, 0.25);
+  tail.rotation.x = -0.45;
+  g.add(tail);
+  g.userData.kiteTail = tail;
+  return g;
+}
+
+/**
+ * Subtle soaring bird silhouette for atmospheric open-world skies.
+ */
+export function createBirdFlockGroup(seed = 0): THREE.Group {
+  const g = new THREE.Group();
+  const birdMat = new THREE.MeshBasicMaterial({ color: 0x1e1b2e, side: THREE.DoubleSide });
+  const wingGeo = new THREE.PlaneGeometry(0.75, 0.22);
+  const birds: Array<{ group: THREE.Group; lWing: THREE.Mesh; rWing: THREE.Mesh; phase: number }> = [];
+  const offsets: Array<[number, number, number]> = [
+    [0, 0, 0],
+    [-1.4, 0.35, -0.9],
+    [1.35, 0.2, -1.1],
+    [-2.5, -0.2, -1.9],
+    [2.4, 0.5, -2.0]
+  ];
+  offsets.forEach(([ox, oy, oz], i) => {
+    const bg = new THREE.Group();
+    const lw = new THREE.Mesh(wingGeo, birdMat);
+    lw.position.x = -0.36;
+    const rw = new THREE.Mesh(wingGeo, birdMat);
+    rw.position.x = 0.36;
+    bg.add(lw, rw);
+    bg.position.set(ox, oy, oz);
+    bg.scale.setScalar(0.85 + ((i + seed) % 3) * 0.12);
+    g.add(bg);
+    birds.push({ group: bg, lWing: lw, rWing: rw, phase: seed * 1.1 + i * 0.9 });
+  });
+  g.userData.birds = birds;
+  return g;
+}
+

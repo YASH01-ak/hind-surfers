@@ -617,7 +617,7 @@ export const CHARACTERS: Character[] = [
     hairColor: '#291c12',
     shoeColor: '#ef4444',
     accessory: 'beanie',
-    cost: 500,
+    cost: 400,
     unlocked: false,
     perk: 'Smooth lane-switch carve',
     stats: { speed: 5, jump: 4, magnet: 3 }
@@ -634,7 +634,7 @@ export const CHARACTERS: Character[] = [
     hairColor: '#2b1320',
     shoeColor: '#ec4899',
     accessory: 'bandana',
-    cost: 1200,
+    cost: 950,
     unlocked: false,
     perk: 'Extra coin burst range',
     stats: { speed: 5, jump: 5, magnet: 4 }
@@ -651,7 +651,7 @@ export const CHARACTERS: Character[] = [
     hairColor: '#0f172a',
     shoeColor: '#06b6d4',
     accessory: 'visor',
-    cost: 2500,
+    cost: 2000,
     unlocked: false,
     perk: '+25% magnet lock range',
     stats: { speed: 5, jump: 5, magnet: 6 }
@@ -668,7 +668,7 @@ export const CHARACTERS: Character[] = [
     hairColor: '#1a120d',
     shoeColor: '#f8fafc',
     accessory: 'headband',
-    cost: 5000,
+    cost: 4000,
     unlocked: false,
     perk: 'High vault jump arc',
     stats: { speed: 6, jump: 7, magnet: 4 }
@@ -685,7 +685,7 @@ export const CHARACTERS: Character[] = [
     hairColor: '#1a0b2e',
     shoeColor: '#00f5d4',
     accessory: 'headphones',
-    cost: 10000,
+    cost: 8000,
     unlocked: false,
     perk: 'Rhythmic score bonus +10%',
     stats: { speed: 6, jump: 6, magnet: 6 }
@@ -702,7 +702,7 @@ export const CHARACTERS: Character[] = [
     hairColor: '#09090b',
     shoeColor: '#ef4444',
     accessory: 'ninja_mask',
-    cost: 20000,
+    cost: 16000,
     unlocked: false,
     perk: 'Starts with Shield Bubble',
     stats: { speed: 7, jump: 7, magnet: 5 }
@@ -719,7 +719,7 @@ export const CHARACTERS: Character[] = [
     hairColor: '#3b1f14',
     shoeColor: '#78350f',
     accessory: 'pilot_goggles',
-    cost: 35000,
+    cost: 28000,
     unlocked: false,
     perk: 'Extended jetpack fuel',
     stats: { speed: 7, jump: 7, magnet: 6 }
@@ -736,7 +736,7 @@ export const CHARACTERS: Character[] = [
     hairColor: '#140e0a',
     shoeColor: '#451a03',
     accessory: 'welder_goggles',
-    cost: 50000,
+    cost: 40000,
     unlocked: false,
     perk: 'Stronger hoverboard boost',
     stats: { speed: 7, jump: 6, magnet: 7 }
@@ -753,7 +753,7 @@ export const CHARACTERS: Character[] = [
     hairColor: '#2d121f',
     shoeColor: '#f43f5e',
     accessory: 'star_mic',
-    cost: 75000,
+    cost: 60000,
     unlocked: false,
     perk: '+25% score multiplier',
     stats: { speed: 8, jump: 7, magnet: 7 }
@@ -770,7 +770,7 @@ export const CHARACTERS: Character[] = [
     hairColor: '#1e1b18',
     shoeColor: '#475569',
     accessory: 'astro_helmet',
-    cost: 100000,
+    cost: 80000,
     unlocked: false,
     perk: 'Low-gravity hangtime jump',
     stats: { speed: 7, jump: 9, magnet: 7 }
@@ -787,7 +787,7 @@ export const CHARACTERS: Character[] = [
     hairColor: '#0b0614',
     shoeColor: '#9333ea',
     accessory: 'hood',
-    cost: 150000,
+    cost: 120000,
     unlocked: false,
     perk: 'Ultra-fast slide recovery',
     stats: { speed: 9, jump: 8, magnet: 7 }
@@ -804,7 +804,7 @@ export const CHARACTERS: Character[] = [
     hairColor: '#0f172a',
     shoeColor: '#0284c7',
     accessory: 'knight_crest',
-    cost: 250000,
+    cost: 200000,
     unlocked: false,
     perk: 'Double shield duration',
     stats: { speed: 9, jump: 8, magnet: 8 }
@@ -821,7 +821,7 @@ export const CHARACTERS: Character[] = [
     hairColor: '#1a1109',
     shoeColor: '#d4af37',
     accessory: 'crown',
-    cost: 500000,
+    cost: 400000,
     unlocked: false,
     perk: '+40% coin & score royalty',
     stats: { speed: 9, jump: 9, magnet: 9 }
@@ -838,7 +838,7 @@ export const CHARACTERS: Character[] = [
     hairColor: '#1a0f14',
     shoeColor: '#ffd700',
     accessory: 'akansha_supreme',
-    cost: 1000000,
+    cost: 800000,
     unlocked: false,
     perk: 'Diamond Aura · Hair Physics · Max Agility',
     stats: { speed: 10, jump: 10, magnet: 10 },
@@ -851,6 +851,7 @@ export const DEFAULT_AWARDS: Award[] = [
   { id: 'coin_100', name: 'Coin Collector', desc: 'Reach 100 total coins', icon: '💰', points: 200, rupees: 500, unlocked: false },
   { id: 'close_5', name: 'Daredevil', desc: 'Pull off 5 Close Calls in one run', icon: '⚡', points: 300, rupees: 750, unlocked: false },
   { id: 'jet_pilot', name: 'Sky Pilot', desc: 'Fly with the Jetpack power-up', icon: '🚀', points: 250, rupees: 600, unlocked: false },
+  { id: 'sky_master', name: 'Sky Ring Ace', desc: 'Fly through 5 Golden Sky Rings', icon: '⭕', points: 400, rupees: 1200, unlocked: false },
   { id: 'diamond_gem', name: 'Gem Hunter', desc: 'Collect a rare Diamond Star', icon: '💎', points: 350, rupees: 1000, unlocked: false },
   { id: 'legend_1000', name: 'Express Legend', desc: 'Sprint 1,000 meters in one run', icon: '👑', points: 500, rupees: 2500, unlocked: false }
 ];
@@ -928,15 +929,45 @@ export const UPGRADES: Upgrade[] = [
     costMultiplier: 2.0
   },
   {
+    id: 'jetpack_upgrade',
+    name: 'Sky Jetpack Tank',
+    desc: 'Longer sky flights with more coins & rings',
+    icon: '🚀',
+    level: 1,
+    maxLevel: 5,
+    baseCost: 350,
+    costMultiplier: 1.9
+  },
+  {
+    id: 'shield_upgrade',
+    name: 'Energy Shield Core',
+    desc: 'Extends protective shield bubble time',
+    icon: '🛡️',
+    level: 1,
+    maxLevel: 5,
+    baseCost: 280,
+    costMultiplier: 1.85
+  },
+  {
+    id: 'combo_upgrade',
+    name: 'Combo Turbo Timer',
+    desc: 'Hold close-call multipliers longer',
+    icon: '⚡',
+    level: 1,
+    maxLevel: 5,
+    baseCost: 240,
+    costMultiplier: 1.8
+  },
+  {
     id: 'hoverboard_item',
     name: 'Tejas Hoverboard',
     desc: 'Press H or double-tap for 1 crash shield',
     icon: '🛹',
     level: 1,
     maxLevel: 99,
-    baseCost: 150,
+    baseCost: 120,
     costMultiplier: 1,
     count: 3,
-    cost: 150
+    cost: 120
   }
 ];

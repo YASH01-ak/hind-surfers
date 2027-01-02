@@ -11,11 +11,14 @@ import { createProceduralTextures, paintStationNameBoard, ProceduralTextures } f
 import { Fallback2DRenderer } from './fallback2d';
 import { createAtmosphericSkyMaterial, createOceanWaterMaterial } from './shaders';
 import {
+  createBirdFlockGroup,
   createBuildingGroup,
   createChaserRig,
   createCoinGroup,
   createDiamondGroup,
   createHighBarrierGroup,
+  createHotAirBalloonGroup,
+  createKiteGroup,
   createLowBarrierGroup,
   createMysteryBoxGroup,
   createOHEMastGroup,
@@ -24,6 +27,7 @@ import {
   createRoadsidePropGroup,
   createSharedMaterials,
   createSignalGroup,
+  createSkyRingGroup,
   createSpringPadGroup,
   createStationGroup,
   createTrainGroup,
@@ -135,6 +139,12 @@ export class GameRenderer {
   private viaductRailGroup!: THREE.Group;
   private cloudGroup!: THREE.Group;
   private cloudMat!: THREE.MeshBasicMaterial;
+  private skyPropsGroup!: THREE.Group;
+  private balloonGroups: THREE.Group[] = [];
+  private kiteGroups: THREE.Group[] = [];
+  private birdFlocks: THREE.Group[] = [];
+  private activeBootKey = '';
+  private cachedCharBootHex = 0x1e293b;
   private distantSkylineGroup!: THREE.Group;
   private roadsideProps: Array<{
     zBase: number;
@@ -153,7 +163,7 @@ export class GameRenderer {
   public autoDayNight = true;
   public readonly isMobile: boolean =
     typeof window !== 'undefined' &&
-    (Boolean(window.matchMedia?.('(pointer: coarse)').matches) ||
+    (Boolean(typeof window.matchMedia === 'function' && window.matchMedia('(pointer: coarse)').matches) ||
       /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent));
   public qualityMode: GraphicsPreset = 'high';
   private adaptiveDprScale = 1.0;
@@ -590,6 +600,54 @@ export class GameRenderer {
       this.cloudGroup.add(cl);
     }
     this.scene.add(this.cloudGroup);
+
+    // Creative Sky World: Hot Air Balloons, Festive Indian Kites (Patang), & Soaring Bird Flocks
+    this.skyPropsGroup = new THREE.Group();
+    const balloonCoords: Array<[number, number, number]> = [
+      [-26, 15, -58],
+      [28, 19, -82],
+      [-40, 23, -118],
+      [42, 16, -135],
+      [-14, 24, -148]
+    ];
+    balloonCoords.forEach(([bx, by, bz], i) => {
+      const b = createHotAirBalloonGroup(i);
+      b.position.set(bx, by, bz);
+      b.userData.baseX = bx;
+      b.userData.baseY = by;
+      b.userData.baseZ = bz;
+      b.userData.phase = i * 1.3;
+      this.skyPropsGroup.add(b);
+      this.balloonGroups.push(b);
+    });
+
+    const kiteCoords: Array<[number, number, number]> = [
+      [-11, 8.5, -28],
+      [12.5, 9.8, -42],
+      [-14, 11.2, -62],
+      [10.5, 10.6, -78],
+      [-9.5, 9.5, -94],
+      [13, 12.2, -108]
+    ];
+    kiteCoords.forEach(([kx, ky, kz], i) => {
+      const k = createKiteGroup(i);
+      k.position.set(kx, ky, kz);
+      k.userData.baseX = kx;
+      k.userData.baseY = ky;
+      k.userData.baseZ = kz;
+      k.userData.phase = i * 1.7;
+      this.skyPropsGroup.add(k);
+      this.kiteGroups.push(k);
+    });
+
+    for (let i = 0; i < 3; i++) {
+      const flock = createBirdFlockGroup(i);
+      flock.position.set(-45 + i * 32, 14 + i * 4, -55 - i * 30);
+      flock.userData.speed = 4.2 + i * 1.4;
+      this.skyPropsGroup.add(flock);
+      this.birdFlocks.push(flock);
+    }
+    this.scene.add(this.skyPropsGroup);
 
     // Gravel ballast bed with full PBR normal + bump + roughness maps
     this.ballastMat = new THREE.MeshStandardMaterial({
@@ -1247,15 +1305,23 @@ export class GameRenderer {
       }
     }
 
-    // Apply zone terrain, ballast & architectural palette
-    this.outerGroundMat.color.setHex(zone.groundHex).multiplyScalar(0.82);
-    this.ballastMat.color.setHex(zone.ballastHex).multiplyScalar(0.72);
-    for (const row of this.buildingRows) {
-      for (const bldg of [row.left, row.right]) {
-        const wallMat = bldg.userData.wallMat as THREE.MeshStandardMaterial | undefined;
-        if (wallMat) {
-          const idx = (wallMat.userData.paletteIndex as number) || 0;
-          wallMat.color.setHex(zone.buildingPalette[idx % zone.buildingPalette.length]);
+    // Apply zone terrain, ballast & architectural palette ONLY in clear weather (preserves dark/storm themes!)
+    const isClearWeather =
+      !this.currentWeatherId ||
+      this.currentWeatherId === 'sunny_day' ||
+      this.currentWeatherId === 'rainbow_mist' ||
+      this.currentWeatherId === 'cherry_blossom' ||
+      this.currentWeatherId === 'autumn_leaves';
+    if (isClearWeather) {
+      this.outerGroundMat.color.setHex(zone.groundHex).multiplyScalar(0.82);
+      this.ballastMat.color.setHex(zone.ballastHex).multiplyScalar(0.72);
+      for (const row of this.buildingRows) {
+        for (const bldg of [row.left, row.right]) {
+          const wallMat = bldg.userData.wallMat as THREE.MeshStandardMaterial | undefined;
+          if (wallMat) {
+            const idx = (wallMat.userData.paletteIndex as number) || 0;
+            wallMat.color.setHex(zone.buildingPalette[idx % zone.buildingPalette.length]);
+          }
         }
       }
     }
@@ -1293,6 +1359,8 @@ export class GameRenderer {
       group = createDiamondGroup(this.mats);
     } else if (o.t === 'spring') {
       group = createSpringPadGroup(this.mats);
+    } else if (o.t === 'skyring') {
+      group = createSkyRingGroup(this.mats);
     } else if (o.t === 'powerup') {
       group = createPowerupGroup(o.icon || '⭐', o.color || '#ff9933', this.mats);
     } else {
@@ -1374,12 +1442,52 @@ export class GameRenderer {
       this.waterShaderMat.uniforms.uScrollZ.value = -worldDist * 0.9;
     }
 
-    // Drift volumetric upper-sky clouds smoothly
+    // Drift volumetric upper-sky clouds smoothly (faster rush while flying on Jetpack!)
+    const skyFlow = hasJetpack ? 3.2 : 1.0;
     for (let ci = 0; ci < this.cloudGroup.children.length; ci++) {
       const cl = this.cloudGroup.children[ci];
-      const spd = (cl.userData.speed as number) || 1.6;
+      const spd = ((cl.userData.speed as number) || 1.6) * skyFlow;
       cl.position.x += spd * dt;
       if (cl.position.x > 160) cl.position.x = -160;
+    }
+
+    // Animate creative sky props: hot air balloons, festive Indian kites, soaring bird flocks
+    for (let bi = 0; bi < this.balloonGroups.length; bi++) {
+      const b = this.balloonGroups[bi];
+      const phase = (b.userData.phase as number) || 0;
+      b.position.y = (b.userData.baseY as number) + Math.sin(t * 0.65 + phase) * 1.4 - (hasJetpack ? 3.5 : 0);
+      b.position.x = (b.userData.baseX as number) + Math.cos(t * 0.25 + phase) * 2.2;
+      b.position.z += (hasJetpack ? 16 : 2.5) * dt;
+      if (b.position.z > 20) b.position.z = -155 - (bi * 14);
+      b.rotation.y = Math.sin(t * 0.4 + phase) * 0.18;
+    }
+
+    for (let ki = 0; ki < this.kiteGroups.length; ki++) {
+      const k = this.kiteGroups[ki];
+      const phase = (k.userData.phase as number) || 0;
+      k.position.x = (k.userData.baseX as number) + Math.sin(t * 1.4 + phase) * 1.9;
+      k.position.y = (k.userData.baseY as number) + Math.cos(t * 1.8 + phase) * 1.1 - (hasJetpack ? 1.8 : 0);
+      k.position.z += (hasJetpack ? 22 : 4.2) * dt;
+      if (k.position.z > 18) k.position.z = -120 - (ki * 10);
+      k.rotation.z = Math.sin(t * 2.3 + phase) * 0.22;
+      const tail = k.userData.kiteTail as THREE.Mesh | undefined;
+      if (tail) tail.rotation.z = Math.sin(t * 6.5 + phase) * 0.32;
+    }
+
+    for (let fi = 0; fi < this.birdFlocks.length; fi++) {
+      const fl = this.birdFlocks[fi];
+      const spd = ((fl.userData.speed as number) || 4.5) * (hasJetpack ? 1.9 : 1.0);
+      fl.position.x += spd * dt;
+      if (fl.position.x > 90) fl.position.x = -90;
+      const birds = fl.userData.birds as Array<{ lWing: THREE.Mesh; rWing: THREE.Mesh; phase: number }> | undefined;
+      if (birds) {
+        for (let i = 0; i < birds.length; i++) {
+          const bd = birds[i];
+          const flap = Math.sin(t * 7.5 + bd.phase) * 0.48;
+          bd.lWing.rotation.z = flap;
+          bd.rWing.rotation.z = -flap;
+        }
+      }
     }
 
     // 2. Scroll concrete sleepers
@@ -1689,6 +1797,13 @@ export class GameRenderer {
         group.position.set(wx, 1.48 + Math.sin(t * 4.2 + o.z) * 0.2, wz);
         group.rotation.y = t * 2.0 + o.z;
         if (ud.mysteryRing) ud.mysteryRing.rotation.z = t * 2.8;
+      } else if (o.t === 'skyring') {
+        group.position.set(wx, 1.35 + (o.y || 1.92) * 2.0 + Math.sin(t * 3.0 + o.z) * 0.22, wz);
+        if (ud.ringSpinner) ud.ringSpinner.rotation.z = t * 2.6 + o.z;
+        if (ud.innerRing) {
+          const p = 0.94 + Math.sin(t * 6.0 + o.z) * 0.08;
+          ud.innerRing.scale.set(p, p, 1);
+        }
       } else if (o.t === 'powerup') {
         group.position.set(wx, 1.55 + Math.sin(t * 3.8 + o.z) * 0.18, wz);
         if (ud.r1) ud.r1.rotation.y = t * 2.4;
@@ -1761,13 +1876,19 @@ export class GameRenderer {
     this.playerRig.shadow.position.y = -playerY + 0.04;
     this.playerRig.shadow.scale.setScalar(Math.max(0.4, 1 - jy * 0.35));
 
-    const bootCol = hasBoots ? 0x22c55e : new THREE.Color(character.shoeColor).getHex();
-    this.playerRig.leftShoeMat.color.setHex(bootCol);
-    this.playerRig.leftShoeMat.emissive.setHex(hasBoots ? 0x16a34a : character.isSupreme ? 0xd4af37 : 0x000000);
-    this.playerRig.leftShoeMat.emissiveIntensity = hasBoots ? 1.8 : character.isSupreme ? 0.8 : 0;
-    this.playerRig.rightShoeMat.color.setHex(bootCol);
-    this.playerRig.rightShoeMat.emissive.setHex(hasBoots ? 0x16a34a : character.isSupreme ? 0xd4af37 : 0x000000);
-    this.playerRig.rightShoeMat.emissiveIntensity = hasBoots ? 1.8 : character.isSupreme ? 0.8 : 0;
+    // Cache boot color to avoid per-frame THREE.Color allocations
+    const bootKey = `${character.id}:${hasBoots ? 1 : 0}`;
+    if (this.activeBootKey !== bootKey) {
+      this.activeBootKey = bootKey;
+      this.cachedCharBootHex = new THREE.Color(character.shoeColor).getHex();
+      const bootCol = hasBoots ? 0x22c55e : this.cachedCharBootHex;
+      this.playerRig.leftShoeMat.color.setHex(bootCol);
+      this.playerRig.leftShoeMat.emissive.setHex(hasBoots ? 0x16a34a : character.isSupreme ? 0xd4af37 : 0x000000);
+      this.playerRig.leftShoeMat.emissiveIntensity = hasBoots ? 1.8 : character.isSupreme ? 0.8 : 0;
+      this.playerRig.rightShoeMat.color.setHex(bootCol);
+      this.playerRig.rightShoeMat.emissive.setHex(hasBoots ? 0x16a34a : character.isSupreme ? 0xd4af37 : 0x000000);
+      this.playerRig.rightShoeMat.emissiveIntensity = hasBoots ? 1.8 : character.isSupreme ? 0.8 : 0;
+    }
 
     const swing = hasJetpack ? 0.22 : jy > 0.05 ? 0.55 : Math.sin(run * 6.5) * 0.68;
     const stumbleWobble = stumble > 0 ? Math.sin(t * 36) * 0.22 : 0;
@@ -1954,8 +2075,8 @@ export class GameRenderer {
       this.camera.updateProjectionMatrix();
     }
     const camTargetX = showcaseTrainId ? 4.4 : playerX * (0.56 + tb * 0.18) + tb * 0.72;
-    const camTargetY = showcaseTrainId ? 4.2 : THREE.MathUtils.lerp(5.05, 3.45, tb) + jy * 1.05;
-    const camTargetZ = showcaseTrainId ? 6.2 : THREE.MathUtils.lerp(9.15, 6.35, tb);
+    const camTargetY = showcaseTrainId ? 4.2 : THREE.MathUtils.lerp(5.05, 3.45, tb) + jy * (hasJetpack ? 1.38 : 1.05);
+    const camTargetZ = showcaseTrainId ? 6.2 : THREE.MathUtils.lerp(9.15, 6.35, tb) + (hasJetpack ? 1.25 : 0);
     const shakeX = shake > 0.005 ? Math.sin(t * 42) * 0.55 * shake : 0;
     const shakeY = shake > 0.005 ? Math.cos(t * 53) * 0.4 * shake : 0;
     this.camera.position.x = THREE.MathUtils.damp(this.camera.position.x, camTargetX, 7.5, dt) + shakeX;
@@ -1963,7 +2084,7 @@ export class GameRenderer {
     this.camera.position.z = THREE.MathUtils.damp(this.camera.position.z, camTargetZ, 7.5, dt);
     this.camera.lookAt(
       showcaseTrainId ? 0 : playerX * (0.34 + tb * 0.22),
-      showcaseTrainId ? 1.85 : THREE.MathUtils.lerp(1.85, 1.55, tb) + jy * 0.5,
+      showcaseTrainId ? 1.85 : THREE.MathUtils.lerp(1.85, 1.55, tb) + jy * (hasJetpack ? 0.92 : 0.5),
       showcaseTrainId ? -9 : THREE.MathUtils.lerp(-18, -22, tb)
     );
     this.camera.rotation.z = THREE.MathUtils.damp(this.camera.rotation.z, showcaseTrainId ? 0 : -tilt * 0.052, 8.5, dt);

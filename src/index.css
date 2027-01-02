@@ -12,19 +12,23 @@
     width: 100%;
     height: 100%;
     overflow: hidden;
+    -moz-user-select: none;
+    -ms-user-select: none;
     user-select: none;
     -webkit-user-select: none;
     background-color: #0b0714;
-    font-family: 'Baloo 2', system-ui, -apple-system, sans-serif;
+    font-family: 'Baloo 2', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
   }
 }
 
 .font-titan {
-  font-family: 'Titan One', cursive, sans-serif;
+  font-family: 'Titan One', 'Baloo 2', Impact, cursive, sans-serif;
 }
 
 /* Tiranga Gradient Ribbon */
 .tiranga-strip {
+  display: -webkit-box;
+  display: -ms-flexbox;
   display: flex;
   height: 6px;
   width: 100%;
@@ -33,14 +37,16 @@
   margin: 8px 0 16px 0;
   box-shadow: 0 2px 8px rgba(0, 0, 0, 0.4);
 }
-.tiranga-strip span:nth-child(1) { flex: 1; background: #ff9933; }
-.tiranga-strip span:nth-child(2) { flex: 1; background: #ffffff; }
-.tiranga-strip span:nth-child(3) { flex: 1; background: #138808; }
+.tiranga-strip span:nth-child(1) { -webkit-box-flex: 1; -ms-flex: 1; flex: 1; background: #ff9933; }
+.tiranga-strip span:nth-child(2) { -webkit-box-flex: 1; -ms-flex: 1; flex: 1; background: #ffffff; }
+.tiranga-strip span:nth-child(3) { -webkit-box-flex: 1; -ms-flex: 1; flex: 1; background: #138808; }
 
 /* Arcade Button Glow & Flagship Sheen */
 .arcade-btn-primary {
   position: relative;
   overflow: hidden;
+  background: #ff7a00;
+  background: -webkit-linear-gradient(top, #ffcb3d 0%, #ff7a00 55%, #d94600 100%);
   background: linear-gradient(180deg, #ffcb3d 0%, #ff7a00 55%, #d94600 100%);
   box-shadow: 0 6px 0 #7f2000, 0 14px 28px rgba(255, 110, 0, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.55);
   transition: transform 0.1s ease, box-shadow 0.1s ease, filter 0.15s ease;
@@ -56,46 +62,66 @@
   width: 45%;
   height: 100%;
   background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.4), transparent);
+  -webkit-transform: skewX(-22deg);
   transform: skewX(-22deg);
+  -webkit-animation: btn-sheen 3.2s infinite ease-in-out;
   animation: btn-sheen 3.2s infinite ease-in-out;
   pointer-events: none;
 }
 .arcade-btn-primary:active {
+  -webkit-transform: translateY(4px);
   transform: translateY(4px);
   box-shadow: 0 2px 0 #7f2000, 0 4px 12px rgba(255, 102, 0, 0.35);
 }
 
 .arcade-btn-secondary {
+  background: #1d4ed8;
+  background: -webkit-linear-gradient(top, #3b82f6 0%, #1d4ed8 100%);
   background: linear-gradient(180deg, #3b82f6 0%, #1d4ed8 100%);
   box-shadow: 0 4px 0 #1e3a8a, 0 8px 16px rgba(29, 78, 216, 0.35), inset 0 1px 0 rgba(255, 255, 255, 0.35);
   transition: transform 0.1s ease, box-shadow 0.1s ease;
 }
 .arcade-btn-secondary:active {
+  -webkit-transform: translateY(3px);
   transform: translateY(3px);
   box-shadow: 0 1px 0 #1e3a8a, 0 2px 8px rgba(29, 78, 216, 0.2);
 }
 
-/* Modal Surface (no backdrop-filter over WebGL for smooth 60 FPS) */
+/* Modal Surface (solid translucent fallback for older browsers & smooth 60 FPS) */
 .glass-panel {
-  background: rgba(16, 12, 28, 0.94);
-  border: 2px solid rgba(255, 204, 0, 0.38);
+  background: rgba(16, 12, 28, 0.96);
+  border: 2px solid rgba(255, 204, 0, 0.42);
   box-shadow: 0 24px 60px rgba(0, 0, 0, 0.82), inset 0 1px 1px rgba(255, 255, 255, 0.18);
 }
 
 .hero-dock {
-  background: rgba(12, 9, 24, 0.86);
-  border: 1.5px solid rgba(255, 215, 102, 0.32);
-  box-shadow: 0 18px 46px rgba(0, 0, 0, 0.7), inset 0 1px 0 rgba(255, 255, 255, 0.14);
+  background: rgba(11, 13, 25, 0.92);
+  border: 1.5px solid rgba(255, 215, 102, 0.42);
+  box-shadow: 0 18px 46px rgba(0, 0, 0, 0.72), inset 0 1px 0 rgba(255, 255, 255, 0.16);
 }
 
 .hero-title-glow {
-  text-shadow: 0 4px 0 rgba(124, 45, 18, 0.9), 0 12px 32px rgba(255, 153, 51, 0.55);
+  color: #fcd34d;
+  text-shadow: 0 4px 0 rgba(124, 45, 18, 0.92), 0 14px 36px rgba(255, 153, 51, 0.62);
 }
 
 /* Keyframe animations */
+@-webkit-keyframes pulse-glow {
+  0%, 100% { opacity: 0.92; -webkit-transform: scale(1); transform: scale(1); }
+  50% { opacity: 1; -webkit-transform: scale(1.03); transform: scale(1.03); filter: drop-shadow(0 0 12px #10b981); }
+}
 @keyframes pulse-glow {
   0%, 100% { opacity: 0.92; transform: scale(1); }
   50% { opacity: 1; transform: scale(1.03); filter: drop-shadow(0 0 12px #10b981); }
+}
+
+@keyframes tap-hint-pulse {
+  0%, 100% { opacity: 0.78; transform: translateY(0); }
+  50% { opacity: 1; transform: translateY(-2px); }
+}
+
+.tap-hint {
+  animation: tap-hint-pulse 2s infinite ease-in-out;
 }
 
 @keyframes btn-sheen {
@@ -109,6 +135,7 @@
 }
 
 .hoverboard-active-banner {
+  -webkit-animation: pulse-glow 1.4s infinite ease-in-out;
   animation: pulse-glow 1.4s infinite ease-in-out;
 }
 

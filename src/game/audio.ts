@@ -209,10 +209,10 @@ class SoundSystem {
     }
   }
 
-  setWeatherAmbience(mode: 'none' | 'rain' | 'wind' | 'thunder' | 'cosmic') {
-    if (this.activeAmbMode === mode) return;
+  setWeatherAmbience(mode: 'none' | 'rain' | 'wind' | 'thunder' | 'cosmic', force = false) {
+    if (!force && this.activeAmbMode === mode && (mode === 'none' || this.ambNode !== null)) return;
     this.activeAmbMode = mode;
-    this.stopWeatherAmbience();
+    this.stopAmbienceOnly();
     if (!this.soundEnabled || !this.ctx || this.ctx.state !== 'running' || mode === 'none') return;
     try {
       const now = this.ctx.currentTime;
@@ -257,7 +257,7 @@ class SoundSystem {
     }
   }
 
-  stopWeatherAmbience() {
+  private stopAmbienceOnly() {
     if (this.ambNode) {
       try {
         (this.ambNode as AudioScheduledSourceNode).stop();
@@ -274,6 +274,10 @@ class SoundSystem {
       }
       this.ambGain = null;
     }
+  }
+
+  stopWeatherAmbience() {
+    this.stopAmbienceOnly();
     if (this.oceanNode) {
       try {
         this.oceanNode.stop();
@@ -570,6 +574,69 @@ class SoundSystem {
         osc.start(now + i * 0.055);
         osc.stop(now + i * 0.055 + 0.34);
       });
+    } catch {
+      // ignore
+    }
+  }
+
+  playSkyRing(combo = 1) {
+    if (!this.soundEnabled || !this.ctx || this.ctx.state !== 'running') return;
+    try {
+      const now = this.ctx.currentTime;
+      const pitch = 1 + Math.min(combo - 1, 5) * 0.06;
+      [587.33, 739.99, 880, 1174.66].forEach((freq, i) => {
+        if (!this.ctx) return;
+        const osc = this.ctx.createOscillator();
+        const gain = this.ctx.createGain();
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(freq * pitch, now + i * 0.04);
+        osc.frequency.exponentialRampToValueAtTime(freq * pitch * 1.08, now + i * 0.04 + 0.28);
+        gain.gain.setValueAtTime(0, now + i * 0.04);
+        gain.gain.linearRampToValueAtTime(0.11, now + i * 0.04 + 0.015);
+        gain.gain.exponentialRampToValueAtTime(0.001, now + i * 0.04 + 0.32);
+        osc.connect(gain);
+        gain.connect(this.getOutput());
+        osc.start(now + i * 0.04);
+        osc.stop(now + i * 0.04 + 0.34);
+      });
+    } catch {
+      // ignore
+    }
+  }
+
+  playJetpackTakeoff() {
+    if (!this.soundEnabled || !this.ctx || this.ctx.state !== 'running') return;
+    try {
+      const now = this.ctx.currentTime;
+      const buf = this.createNoiseBuffer(0.6);
+      if (buf) {
+        const src = this.ctx.createBufferSource();
+        src.buffer = buf;
+        const filter = this.ctx.createBiquadFilter();
+        filter.type = 'bandpass';
+        filter.Q.setValueAtTime(1.4, now);
+        filter.frequency.setValueAtTime(240, now);
+        filter.frequency.exponentialRampToValueAtTime(1800, now + 0.45);
+        const gain = this.ctx.createGain();
+        gain.gain.setValueAtTime(0.02, now);
+        gain.gain.linearRampToValueAtTime(0.13, now + 0.16);
+        gain.gain.exponentialRampToValueAtTime(0.001, now + 0.58);
+        src.connect(filter);
+        filter.connect(gain);
+        gain.connect(this.getOutput());
+        src.start(now);
+      }
+      const osc = this.ctx.createOscillator();
+      const g2 = this.ctx.createGain();
+      osc.type = 'sawtooth';
+      osc.frequency.setValueAtTime(130, now);
+      osc.frequency.exponentialRampToValueAtTime(520, now + 0.38);
+      g2.gain.setValueAtTime(0.05, now);
+      g2.gain.exponentialRampToValueAtTime(0.001, now + 0.42);
+      osc.connect(g2);
+      g2.connect(this.getOutput());
+      osc.start(now);
+      osc.stop(now + 0.44);
     } catch {
       // ignore
     }

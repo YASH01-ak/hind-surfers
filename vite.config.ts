@@ -7,6 +7,10 @@ export default defineConfig(() => {
   return {
     base: './',
     plugins: [react(), tailwindcss()],
+    build: {
+      target: ['es2018', 'chrome64', 'safari12', 'firefox60', 'edge79'],
+      cssTarget: 'chrome64',
+    },
     resolve: {
       alias: {
         '@': path.resolve(__dirname, '.'),

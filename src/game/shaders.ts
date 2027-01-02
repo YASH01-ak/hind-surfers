@@ -78,27 +78,31 @@ export function createAtmosphericSkyMaterial(): THREE.ShaderMaterial {
         float up = clamp(h, 0.0, 1.0);
         vec3 col = mix(uHorizon, uZenith, pow(up, 0.52));
 
-        // Soft Mie atmospheric scatter near the horizon around sun azimuth (no sharp spotlight/flare)
+        // Soft Mie atmospheric scatter + warm golden-hour rim around sun azimuth
         float sunDot = max(dot(dir, normalize(uSunDir)), 0.0);
-        float mieWide = pow(sunDot, 5.0) * 0.24 * (1.0 - uNightFactor * 0.72);
-        float mieBand = pow(1.0 - up, 3.4) * pow(sunDot, 2.0) * 0.22;
-        col += uSunColor * (mieWide + mieBand);
+        float mieWide = pow(sunDot, 4.5) * 0.30 * (1.0 - uNightFactor * 0.7);
+        float mieCore = pow(sunDot, 24.0) * 0.28 * (1.0 - uNightFactor * 0.8);
+        float mieBand = pow(1.0 - up, 3.0) * (0.14 + pow(sunDot, 2.0) * 0.26);
+        col += uSunColor * (mieWide + mieCore + mieBand);
+        // Subtle twilight magenta-peach warmth near horizon
+        vec3 duskTint = vec3(0.95, 0.44, 0.56);
+        col = mix(col, duskTint, pow(1.0 - up, 5.0) * (0.08 + uNightFactor * 0.16) * (1.0 - uNightFactor * 0.45));
 
-        // Subtle high-altitude wispy cirrus clouds
-        if (up > 0.03) {
-          vec2 uv = dir.xz / (up + 0.16) * 0.65 + vec2(uTime * 0.008, -uTime * 0.004);
-          float cl = smoothstep(0.46, 0.8, fbm(uv));
-          float fade = smoothstep(0.03, 0.28, up) * (1.0 - smoothstep(0.75, 0.98, up));
-          vec3 cloudCol = mix(vec3(0.95, 0.96, 0.98), uSunColor, 0.35 + mieWide);
-          cloudCol = mix(cloudCol, vec3(0.28, 0.34, 0.48), uNightFactor * 0.78);
-          col = mix(col, cloudCol, cl * fade * uCloudOpacity);
+        // Layered high-altitude sunlit wispy cirrus clouds
+        if (up > 0.025) {
+          vec2 uv = dir.xz / (up + 0.16) * 0.65 + vec2(uTime * 0.011, -uTime * 0.006);
+          float cl = smoothstep(0.42, 0.78, fbm(uv));
+          float fade = smoothstep(0.025, 0.24, up) * (1.0 - smoothstep(0.75, 0.98, up));
+          vec3 cloudCol = mix(vec3(0.96, 0.97, 0.99), uSunColor, 0.42 + mieWide);
+          cloudCol = mix(cloudCol, vec3(0.28, 0.34, 0.50), uNightFactor * 0.75);
+          col = mix(col, cloudCol, cl * fade * (uCloudOpacity + 0.06));
         }
 
         // Crisp subtle starfield during dark weather / night
         if (uStarStrength > 0.01 && up > 0.06) {
           vec2 starUv = floor(dir.xz / (up + 0.22) * 120.0);
           float s = hash21(starUv);
-          if (s > 0.992) {
+          if (s > 0.991) {
             float twinkle = 0.65 + 0.35 * sin(uTime * 2.2 + s * 90.0);
             float starAlpha = smoothstep(0.06, 0.35, up) * uStarStrength * twinkle;
             col += vec3(0.88, 0.92, 1.0) * starAlpha;

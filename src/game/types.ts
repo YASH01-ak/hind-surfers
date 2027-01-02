@@ -177,8 +177,23 @@ export interface Award {
   unlocked: boolean;
 }
 
+export type MissionMetric =
+  | 'coins'
+  | 'nearmiss'
+  | 'dist'
+  | 'sky_coins'
+  | 'sky_rings'
+  | 'jumps'
+  | 'slides'
+  | 'powerups'
+  | 'trains_dodged'
+  | 'diamonds'
+  | 'level'
+  | 'combo';
+
 export interface Mission {
   id: string;
+  metric?: MissionMetric;
   label: string;
   target: number;
   progress: number;
@@ -233,6 +248,9 @@ export interface RunStats {
   flashColor: string;
   level?: number;
   zoneName?: string;
+  skyCoins?: number;
+  skyRings?: number;
+  trainsDodged?: number;
 }
 
 export type GameObjectType =
@@ -244,7 +262,8 @@ export type GameObjectType =
   | 'diamond'
   | 'spring'
   | 'powerup'
-  | 'mystery';
+  | 'mystery'
+  | 'skyring';
 
 export interface GameObject {
   t: GameObjectType;

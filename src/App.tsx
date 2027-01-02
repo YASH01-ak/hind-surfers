@@ -43,7 +43,34 @@ import { getZoneForLevel } from './game/worldZones';
 
 type DrawerTab = 'characters' | 'trains' | 'weather' | null;
 
-const formatCoins = (n: number) => n.toLocaleString('en-US');
+const formatCoins = (n: number): string => {
+  try {
+    return n.toLocaleString('en-US');
+  } catch {
+    return String(Math.round(n)).replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+  }
+};
+
+const nowMs = (): number =>
+  typeof performance !== 'undefined' && typeof performance.now === 'function'
+    ? performance.now()
+    : Date.now();
+
+const safeRaf = (cb: () => void): number =>
+  typeof window !== 'undefined' && typeof window.requestAnimationFrame === 'function'
+    ? window.requestAnimationFrame(cb)
+    : window.setTimeout(cb, 16);
+
+const safeCancelRaf = (id: number): void => {
+  if (typeof window !== 'undefined' && typeof window.cancelAnimationFrame === 'function') {
+    window.cancelAnimationFrame(id);
+  }
+  clearTimeout(id);
+};
+
+const stopEvt = (e: React.SyntheticEvent) => {
+  e.stopPropagation();
+};
 
 const StatBar: React.FC<{ label: string; value: number; color: string }> = ({
   label,
@@ -207,11 +234,11 @@ export default function App() {
     // Game Animation Loop (paced with afterDraw on software WebGL)
     let frameId = 0;
     let disposed = false;
-    let lastTime = performance.now();
+    let lastTime = nowMs();
 
     const loop = () => {
       if (disposed) return;
-      const now = performance.now();
+      const now = nowMs();
       const dt = Math.min(0.05, (now - lastTime) / 1000 || 0.016);
       lastTime = now;
 
@@ -224,13 +251,14 @@ export default function App() {
 
       if (fxCtx && fxCanvas) {
         let boost = 0;
+        const isFlying = engine.state === 'play' && engine.activePowerups.jetpack > 0;
         if (engine.state === 'play') {
           const speedSpan = Math.max(1, engine.difficulty.speedMax - engine.difficulty.speedBase);
           const sRatio = Math.max(
             0,
             Math.min(1, (engine.speed - engine.difficulty.speedBase) / speedSpan)
           );
-          boost = engine.activePowerups.jetpack > 0 ? 0.65 : Math.max(0, sRatio - 0.35);
+          boost = isFlying ? 0.85 : Math.max(0, sRatio - 0.35);
         }
         const hasParticles = engine.particles.particles.length > 0;
         const hasFlash = engine.flashAlpha > 0.01;
@@ -241,20 +269,37 @@ export default function App() {
           const vh = window.innerHeight;
           fxCtx.clearRect(0, 0, vw, vh);
 
+          if (isFlying) {
+            fxCtx.save();
+            const skyGlow = fxCtx.createRadialGradient(
+              vw * 0.5,
+              vh * 0.38,
+              Math.min(vw, vh) * 0.22,
+              vw * 0.5,
+              vh * 0.5,
+              Math.max(vw, vh) * 0.72
+            );
+            skyGlow.addColorStop(0, 'rgba(56, 189, 248, 0)');
+            skyGlow.addColorStop(1, 'rgba(56, 189, 248, 0.2)');
+            fxCtx.fillStyle = skyGlow;
+            fxCtx.fillRect(0, 0, vw, vh);
+            fxCtx.restore();
+          }
+
           if (boost > 0.02) {
             fxCtx.save();
-            fxCtx.strokeStyle =
-              engine.activePowerups.jetpack > 0
-                ? `rgba(125,211,252,${0.28 + boost * 0.2})`
-                : `rgba(255,232,175,${boost * 0.28})`;
-            fxCtx.lineWidth = engine.activePowerups.jetpack > 0 ? 2.2 : 1.5;
+            fxCtx.strokeStyle = isFlying
+              ? 'rgba(186,230,253,' + (0.28 + boost * 0.22).toFixed(2) + ')'
+              : 'rgba(255,232,175,' + (boost * 0.28).toFixed(2) + ')';
+            fxCtx.lineWidth = isFlying ? 2.4 : 1.5;
             const cx = vw * 0.5;
-            const cy = vh * 0.4;
-            for (let i = 0; i < 10; i++) {
-              const ang = (i / 10) * Math.PI * 2 + Math.sin(engine.t * 4 + i) * 0.05;
-              const phase = (engine.t * 3.8 + i * 0.37) % 1;
-              const r1 = Math.min(vw, vh) * (0.34 + phase * 0.16);
-              const r2 = r1 + 60 + boost * 75;
+            const cy = vh * (isFlying ? 0.44 : 0.4);
+            const streakCount = isFlying ? 14 : 10;
+            for (let i = 0; i < streakCount; i++) {
+              const ang = (i / streakCount) * Math.PI * 2 + Math.sin(engine.t * 4 + i) * 0.05;
+              const phase = (engine.t * (isFlying ? 4.8 : 3.8) + i * 0.37) % 1;
+              const r1 = Math.min(vw, vh) * (0.3 + phase * 0.18);
+              const r2 = r1 + 60 + boost * (isFlying ? 95 : 75);
               fxCtx.beginPath();
               fxCtx.moveTo(cx + Math.cos(ang) * r1, cy + Math.sin(ang) * r1 * 0.72);
               fxCtx.lineTo(cx + Math.cos(ang) * r2, cy + Math.sin(ang) * r2 * 0.72);
@@ -281,16 +326,15 @@ export default function App() {
       if (renderer.isSoftwareGl) {
         frameId = renderer.afterDraw(loop);
       } else {
-        frameId = requestAnimationFrame(loop);
+        frameId = safeRaf(loop);
       }
     };
 
-    frameId = requestAnimationFrame(loop);
+    frameId = safeRaf(loop);
 
     return () => {
       disposed = true;
-      cancelAnimationFrame(frameId);
-      clearTimeout(frameId);
+      safeCancelRaf(frameId);
       if (bannerTimerRef.current) clearTimeout(bannerTimerRef.current);
       window.removeEventListener('resize', handleResize);
       sounds.stopBackgroundMusic();
@@ -388,28 +432,29 @@ export default function App() {
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [showShop, showSettings, showMissions, showAwards, activeDrawer, startGame, togglePause]);
 
-  // Touch & Swipe Controls
+  // Touch & Swipe Controls (PointerEvent + older TouchEvent fallback)
   const touchStartRef = useRef<{ x: number; y: number; time: number }>({ x: 0, y: 0, time: 0 });
+  const lastTouchEventRef = useRef<number>(0);
 
-  const handlePointerDown = (e: React.PointerEvent) => {
+  const startInputAt = (clientX: number, clientY: number) => {
     sounds.init();
     if (engineRef.current?.state !== 'play') return;
-    const now = performance.now();
+    const now = nowMs();
     const prevTime = touchStartRef.current.time;
     const interval = now - prevTime;
-    touchStartRef.current = { x: e.clientX, y: e.clientY, time: now };
+    touchStartRef.current = { x: clientX, y: clientY, time: now };
 
     if (interval > 40 && interval < 320) {
       engineRef.current.activateHoverboard();
     }
   };
 
-  const handlePointerMove = (e: React.PointerEvent) => {
+  const moveInputAt = (clientX: number, clientY: number) => {
     const engine = engineRef.current;
     if (!engine || engine.state !== 'play' || !touchStartRef.current.time) return;
 
-    const dx = e.clientX - touchStartRef.current.x;
-    const dy = e.clientY - touchStartRef.current.y;
+    const dx = clientX - touchStartRef.current.x;
+    const dy = clientY - touchStartRef.current.y;
     if (Math.max(Math.abs(dx), Math.abs(dy)) > 28) {
       touchStartRef.current.time = 0;
       if (Math.abs(dx) > Math.abs(dy)) {
@@ -421,8 +466,40 @@ export default function App() {
     }
   };
 
-  const handlePointerUp = () => {
+  const endInput = () => {
     touchStartRef.current.time = 0;
+  };
+
+  const handlePointerDown = (e: React.PointerEvent) => {
+    if (e.pointerType === 'touch' && nowMs() - lastTouchEventRef.current < 400) return;
+    startInputAt(e.clientX, e.clientY);
+  };
+
+  const handlePointerMove = (e: React.PointerEvent) => {
+    if (e.pointerType === 'touch' && nowMs() - lastTouchEventRef.current < 400) return;
+    moveInputAt(e.clientX, e.clientY);
+  };
+
+  const handlePointerUp = () => {
+    endInput();
+  };
+
+  const handleTouchStart = (e: React.TouchEvent) => {
+    lastTouchEventRef.current = nowMs();
+    const t = e.touches && e.touches[0];
+    if (!t) return;
+    startInputAt(t.clientX, t.clientY);
+  };
+
+  const handleTouchMove = (e: React.TouchEvent) => {
+    lastTouchEventRef.current = nowMs();
+    const t = e.touches && e.touches[0];
+    if (!t) return;
+    moveInputAt(t.clientX, t.clientY);
+  };
+
+  const handleTouchEnd = () => {
+    endInput();
   };
 
   const handleSelectWeather = (weatherId: WeatherId) => {
@@ -480,7 +557,7 @@ export default function App() {
     if (!engine) return;
     const cost =
       upg.id === 'hoverboard_item'
-        ? upg.cost || 150
+        ? upg.cost || 120
         : Math.round(upg.baseCost * Math.pow(upg.costMultiplier, upg.level - 1));
     const isMax = upg.id !== 'hoverboard_item' && upg.level >= upg.maxLevel;
 
@@ -517,6 +594,20 @@ export default function App() {
   const activeWeather = WEATHERS[selectedWeather];
   const activeTrain = TRAINS.find((t) => t.id === selectedTrainId) || TRAINS[0];
   const activeZone = getZoneForLevel(level);
+  const activeMission = missions.find((m) => !m.completed) || null;
+  const getUpgLvl = (id: string) => upgrades.find((u) => u.id === id)?.level || 1;
+  const magnetMax = Math.max(10, 10 + (getUpgLvl('magnet_upgrade') - 1) * 2.5);
+  const multMax = Math.max(10, 10 + (getUpgLvl('multiplier_upgrade') - 1) * 2.5);
+  const bootsMax = Math.max(10, 10 + (getUpgLvl('boots_upgrade') - 1) * 2.5);
+  const jetpackMax = Math.max(
+    7.5,
+    (selectedCharacter.id === 'tara' ? 10 : 7.5) + (getUpgLvl('jetpack_upgrade') - 1) * 1.5
+  );
+  const shieldMax = Math.max(
+    12,
+    (selectedCharacter.id === 'karan' ? 20 : selectedCharacter.isSupreme ? 18 : 12) +
+      (getUpgLvl('shield_upgrade') - 1) * 2
+  );
 
   return (
     <div
@@ -524,6 +615,9 @@ export default function App() {
       onPointerDown={handlePointerDown}
       onPointerMove={handlePointerMove}
       onPointerUp={handlePointerUp}
+      onTouchStart={handleTouchStart}
+      onTouchMove={handleTouchMove}
+      onTouchEnd={handleTouchEnd}
     >
       {/* Live 3D WebGL Canvas Mount + 2D FX Overlay */}
       <div ref={mountRef} className="absolute inset-0 w-full h-full touch-none" />
@@ -595,12 +689,37 @@ export default function App() {
                   </div>
                 </div>
               )}
+
+              {activeMission && (
+                <div className="inline-flex items-center gap-2 self-start px-2.5 py-1 rounded-full bg-slate-950/85 border border-purple-400/60 shadow-lg">
+                  <span className="text-xs leading-none">{activeMission.icon}</span>
+                  <span className="text-[10px] font-bold text-slate-200 truncate max-w-[140px] sm:max-w-[180px]">
+                    {activeMission.label}
+                  </span>
+                  <div className="w-10 h-1.5 bg-slate-800 rounded-full overflow-hidden">
+                    <div
+                      className="h-full bg-purple-400 rounded-full"
+                      style={{
+                        width: `${Math.min(100, Math.round((activeMission.progress / activeMission.target) * 100))}%`
+                      }}
+                    />
+                  </div>
+                  <span className="text-[10px] font-titan text-purple-200 tabular-nums">
+                    {activeMission.progress}/{activeMission.target}
+                  </span>
+                </div>
+              )}
             </div>
 
-            <div className="flex items-center gap-2 sm:gap-3">
+            <div
+              className="flex items-center gap-2 sm:gap-3"
+              onPointerDown={stopEvt}
+              onTouchStart={stopEvt}
+            >
               {gameState === 'play' && !activePowerups.hoverboard && (
                 <button
-                  onClick={() => {
+                  onClick={(e) => {
+                    e.stopPropagation();
                     engineRef.current?.activateHoverboard();
                     if (engineRef.current) setUpgrades([...engineRef.current.upgrades]);
                   }}
@@ -618,7 +737,10 @@ export default function App() {
 
               {gameState === 'play' && (
                 <button
-                  onClick={togglePause}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    togglePause();
+                  }}
                   className="w-10 h-10 rounded-full bg-slate-950/88 border-2 border-slate-500 flex items-center justify-center active:scale-95 shadow-md transition-transform"
                   title="Pause (Esc / P)"
                 >
@@ -641,6 +763,13 @@ export default function App() {
           )}
 
           <div className="flex flex-col items-center gap-2">
+            {activePowerups.jetpack > 0 && (
+              <div className="px-4 py-1.5 rounded-full bg-sky-900/90 border-2 border-sky-300 text-sky-100 font-titan text-xs sm:text-sm tracking-wider flex items-center gap-2 shadow-xl">
+                <span>🚀</span>
+                <span>SKY FLIGHT · GRAB COINS &amp; RINGS</span>
+              </div>
+            )}
+
             {activePowerups.hoverboard && (
               <div className="hoverboard-active-banner px-4 py-1.5 rounded-full bg-emerald-800/92 border-2 border-emerald-300 text-emerald-100 font-titan text-xs sm:text-sm tracking-wider flex items-center gap-2 shadow-xl">
                 <span>🛹</span>
@@ -655,7 +784,7 @@ export default function App() {
                   <div className="w-14 h-1.5 bg-slate-800 rounded-full overflow-hidden">
                     <div
                       className="h-full bg-orange-500 rounded-full"
-                      style={{ width: `${Math.min(100, (activePowerups.magnet / 10) * 100)}%` }}
+                      style={{ width: `${Math.min(100, (activePowerups.magnet / magnetMax) * 100)}%` }}
                     />
                   </div>
                 </div>
@@ -667,7 +796,7 @@ export default function App() {
                   <div className="w-14 h-1.5 bg-slate-800 rounded-full overflow-hidden">
                     <div
                       className="h-full bg-yellow-400 rounded-full"
-                      style={{ width: `${Math.min(100, (activePowerups.multiplier / 10) * 100)}%` }}
+                      style={{ width: `${Math.min(100, (activePowerups.multiplier / multMax) * 100)}%` }}
                     />
                   </div>
                 </div>
@@ -679,7 +808,7 @@ export default function App() {
                   <div className="w-14 h-1.5 bg-slate-800 rounded-full overflow-hidden">
                     <div
                       className="h-full bg-green-500 rounded-full"
-                      style={{ width: `${Math.min(100, (activePowerups.boots / 10) * 100)}%` }}
+                      style={{ width: `${Math.min(100, (activePowerups.boots / bootsMax) * 100)}%` }}
                     />
                   </div>
                 </div>
@@ -691,7 +820,7 @@ export default function App() {
                   <div className="w-14 h-1.5 bg-slate-800 rounded-full overflow-hidden">
                     <div
                       className="h-full bg-sky-400 rounded-full"
-                      style={{ width: `${Math.min(100, (activePowerups.jetpack / 7) * 100)}%` }}
+                      style={{ width: `${Math.min(100, (activePowerups.jetpack / jetpackMax) * 100)}%` }}
                     />
                   </div>
                 </div>
@@ -703,7 +832,7 @@ export default function App() {
                   <div className="w-14 h-1.5 bg-slate-800 rounded-full overflow-hidden">
                     <div
                       className="h-full bg-purple-400 rounded-full"
-                      style={{ width: `${Math.min(100, (activePowerups.shield / 18) * 100)}%` }}
+                      style={{ width: `${Math.min(100, (activePowerups.shield / shieldMax) * 100)}%` }}
                     />
                   </div>
                 </div>
@@ -712,23 +841,36 @@ export default function App() {
           </div>
 
           {touchControlsEnabled && gameState === 'play' && (
-            <div className="pointer-events-auto flex items-center justify-between pb-2">
+            <div
+              className="pointer-events-auto flex items-center justify-between pb-2"
+              onPointerDown={stopEvt}
+              onTouchStart={stopEvt}
+            >
               <div className="flex items-center gap-2">
                 <button
-                  onClick={() => engineRef.current?.moveLane(-1)}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    engineRef.current?.moveLane(-1);
+                  }}
                   className="w-14 h-14 rounded-2xl bg-slate-900/88 border-2 border-slate-600 active:bg-orange-600 flex items-center justify-center text-2xl font-bold shadow-lg"
                 >
                   ←
                 </button>
                 <button
-                  onClick={() => engineRef.current?.moveLane(1)}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    engineRef.current?.moveLane(1);
+                  }}
                   className="w-14 h-14 rounded-2xl bg-slate-900/88 border-2 border-slate-600 active:bg-orange-600 flex items-center justify-center text-2xl font-bold shadow-lg"
                 >
                   →
                 </button>
               </div>
               <button
-                onClick={() => engineRef.current?.activateHoverboard()}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  engineRef.current?.activateHoverboard();
+                }}
                 className="w-12 h-12 rounded-full bg-emerald-800/88 border-2 border-emerald-400 active:bg-emerald-600 flex items-center justify-center text-xl shadow-lg"
                 title="Activate Hoverboard"
               >
@@ -736,13 +878,19 @@ export default function App() {
               </button>
               <div className="flex items-center gap-2">
                 <button
-                  onClick={() => engineRef.current?.jump()}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    engineRef.current?.jump();
+                  }}
                   className="w-14 h-14 rounded-2xl bg-slate-900/88 border-2 border-slate-600 active:bg-blue-600 flex items-center justify-center text-2xl font-bold shadow-lg"
                 >
                   ↑
                 </button>
                 <button
-                  onClick={() => engineRef.current?.slide()}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    engineRef.current?.slide();
+                  }}
                   className="w-14 h-14 rounded-2xl bg-slate-900/88 border-2 border-slate-600 active:bg-blue-600 flex items-center justify-center text-2xl font-bold shadow-lg"
                 >
                   ↓
@@ -753,11 +901,22 @@ export default function App() {
         </div>
       )}
 
-      {/* Minimalistic Sleek Lobby Overlay — Unobstructed 3D World Preview */}
+      {/* Sleek Lobby Overlay — Click Anywhere Outside Brackets to Start */}
       {gameState === 'ready' && !anyModalOpen && (
-        <div className="absolute inset-0 z-20 flex flex-col justify-between p-4 sm:p-6 pointer-events-none">
+        <div
+          className="absolute inset-0 z-20 flex flex-col justify-between p-4 sm:p-6 cursor-pointer"
+          onClick={() => {
+            sounds.init();
+            startGame();
+          }}
+        >
           {/* Top Minimal Bar */}
-          <div className="flex items-center justify-between gap-2 pointer-events-auto">
+          <div
+            className="flex items-center justify-between gap-2 cursor-default"
+            onClick={stopEvt}
+            onPointerDown={stopEvt}
+            onTouchStart={stopEvt}
+          >
             <div className="flex items-center gap-2 flex-wrap">
               <div className="flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-slate-950/86 border border-yellow-400/50 shadow-lg">
                 <Crown className="w-3.5 h-3.5 text-yellow-400" />
@@ -803,31 +962,160 @@ export default function App() {
             </div>
           </div>
 
-          {/* Center-Upper Floating Title Crest (slides left subtly when drawer open on desktop) */}
+          {/* Centered Title Crest + Centered Selection Dock (clicking title/outside starts game) */}
           <div
-            className={`pointer-events-none transition-all duration-300 ${
-              activeDrawer ? 'sm:pr-96 text-center -mt-2' : 'text-center -mt-12 sm:-mt-20'
+            className={`my-auto flex flex-col items-center justify-center gap-4 sm:gap-5 transition-all duration-300 ${
+              activeDrawer ? 'sm:pr-[410px]' : ''
             }`}
           >
-            <h1 className="hero-title-glow font-titan text-5xl sm:text-7xl text-transparent bg-clip-text bg-gradient-to-b from-yellow-100 via-amber-300 to-orange-500 tracking-wide leading-none">
-              HIND SURFER
-            </h1>
-            <div className="max-w-[200px] mx-auto tiranga-strip mt-2 mb-1">
-              <span />
-              <span />
-              <span />
+            {/* Title Crest — intentionally bubbles click up to start game */}
+            <div className="text-center select-none">
+              <h1 className="hero-title-glow font-titan text-5xl sm:text-7xl text-transparent bg-clip-text bg-gradient-to-b from-yellow-100 via-amber-300 to-orange-500 tracking-wide leading-none">
+                HIND SURFER
+              </h1>
+              <div className="max-w-[200px] mx-auto tiranga-strip mt-2 mb-1.5">
+                <span />
+                <span />
+                <span />
+              </div>
+              <p className="text-[11px] font-bold tracking-[0.2em] uppercase text-slate-200/90 drop-shadow">
+                {activeWeather.shortName} · {activeTrain.category} · {selectedCharacter.name}
+              </p>
+              <div className="tap-hint inline-block mt-2.5 px-4 py-1 rounded-full bg-slate-950/70 border border-amber-300/60 font-titan text-[11px] sm:text-xs tracking-[0.22em] text-yellow-200 uppercase shadow-lg">
+                TAP ANYWHERE TO START
+              </div>
             </div>
-            <p className="text-[11px] font-bold tracking-[0.2em] uppercase text-slate-200/85 drop-shadow">
-              {activeWeather.shortName} · {activeTrain.category} · {selectedCharacter.name}
-            </p>
+
+            {/* Centered Selection Bracket Bar + Utility Strip — clicks here stay in controls */}
+            <div
+              className="w-full max-w-2xl mx-auto flex flex-col gap-2.5 cursor-default"
+              onClick={stopEvt}
+              onPointerDown={stopEvt}
+              onTouchStart={stopEvt}
+            >
+              <div
+                className="hero-dock p-2 rounded-3xl grid grid-cols-2 sm:grid-cols-[1fr_1fr_1fr_auto] gap-2 items-center"
+                style={{ background: 'rgba(11, 13, 25, 0.92)' }}
+              >
+                <button
+                  onClick={() => toggleDrawer('characters')}
+                  className={`py-2.5 px-3 rounded-2xl border flex items-center justify-center gap-2 font-titan text-xs sm:text-sm tracking-wider transition-all ${
+                    activeDrawer === 'characters'
+                      ? 'border-yellow-400 bg-yellow-500/25 text-yellow-200'
+                      : 'border-slate-700/90 bg-slate-900/75 text-slate-200 hover:border-yellow-400/60'
+                  }`}
+                >
+                  <Users className="w-4 h-4 text-yellow-400" />
+                  <span>CHARACTERS</span>
+                </button>
+
+                <button
+                  onClick={() => toggleDrawer('trains')}
+                  className={`py-2.5 px-3 rounded-2xl border flex items-center justify-center gap-2 font-titan text-xs sm:text-sm tracking-wider transition-all ${
+                    activeDrawer === 'trains'
+                      ? 'border-sky-400 bg-sky-500/25 text-sky-200'
+                      : 'border-slate-700/90 bg-slate-900/75 text-slate-200 hover:border-sky-400/60'
+                  }`}
+                >
+                  <TrainFront className="w-4 h-4 text-sky-400" />
+                  <span>TRAINS</span>
+                </button>
+
+                <button
+                  onClick={() => toggleDrawer('weather')}
+                  className={`py-2.5 px-3 rounded-2xl border flex items-center justify-center gap-2 font-titan text-xs sm:text-sm tracking-wider transition-all ${
+                    activeDrawer === 'weather'
+                      ? 'border-emerald-400 bg-emerald-500/25 text-emerald-200'
+                      : 'border-slate-700/90 bg-slate-900/75 text-slate-200 hover:border-emerald-400/60'
+                  }`}
+                >
+                  <CloudRain className="w-4 h-4 text-emerald-400" />
+                  <span>SEASON</span>
+                </button>
+
+                <button
+                  onClick={startGame}
+                  style={{ color: '#0a0602' }}
+                  className="arcade-btn-primary py-2.5 px-6 rounded-2xl font-titan text-base sm:text-lg tracking-wider uppercase flex items-center justify-center gap-2"
+                >
+                  <Play className="w-4 h-4 fill-current" />
+                  <span>PLAY</span>
+                </button>
+              </div>
+
+              {/* Subtle Secondary Utility Strip */}
+              <div className="flex items-center justify-between gap-2 px-1 flex-wrap">
+                <div className="flex items-center gap-1.5">
+                  {Object.values(DIFFICULTIES).map((diff) => {
+                    const isSel = selectedDifficulty.id === diff.id;
+                    return (
+                      <button
+                        key={diff.id}
+                        onClick={() => handleSelectDifficulty(diff.id)}
+                        className={`px-2.5 py-1 rounded-xl border text-[10px] font-bold transition-all ${
+                          isSel
+                            ? 'border-orange-400 bg-orange-500/30 text-white'
+                            : 'border-slate-700/80 bg-slate-950/80 text-slate-400 hover:text-white'
+                        }`}
+                      >
+                        {diff.name}
+                      </button>
+                    );
+                  })}
+                </div>
+
+                <div className="flex items-center gap-1.5">
+                  <button
+                    onClick={() => {
+                      sounds.init();
+                      setShowShop(true);
+                    }}
+                    className="flex items-center gap-1 px-2.5 py-1 rounded-xl bg-slate-950/85 border border-slate-700/80 hover:border-sky-400 text-[10px] font-bold text-sky-200"
+                  >
+                    <ShoppingBag className="w-3 h-3" />
+                    <span>SHOP</span>
+                  </button>
+                  <button
+                    onClick={() => {
+                      sounds.init();
+                      setShowMissions(true);
+                    }}
+                    className="flex items-center gap-1 px-2.5 py-1 rounded-xl bg-slate-950/85 border border-slate-700/80 hover:border-purple-400 text-[10px] font-bold text-purple-200"
+                  >
+                    <Target className="w-3 h-3" />
+                    <span>
+                      {missions.filter((m) => m.completed).length}/{missions.length}
+                    </span>
+                  </button>
+                  <button
+                    onClick={() => {
+                      sounds.init();
+                      setShowAwards(true);
+                    }}
+                    className="flex items-center gap-1 px-2.5 py-1 rounded-xl bg-slate-950/85 border border-slate-700/80 hover:border-amber-400 text-[10px] font-bold text-amber-200"
+                  >
+                    <Trophy className="w-3 h-3" />
+                    <span>
+                      {awards.filter((a) => a.unlocked).length}/{awards.length}
+                    </span>
+                  </button>
+                </div>
+              </div>
+            </div>
           </div>
 
-          {/* Right-Side / Mobile-Bottom Categorized Glass Drawer (NO backdrop-filter over WebGL) */}
+          {/* Bottom spacer keeps center group visually balanced */}
+          <div className="h-2 sm:h-4 pointer-events-none" />
+
+          {/* Right-Side / Mobile-Center Categorized Drawer (NO backdrop-filter over WebGL) */}
           {activeDrawer && (
             <aside
               key={charVersion}
-              className="pointer-events-auto fixed z-30 right-3 left-3 top-16 bottom-44 sm:left-auto sm:right-5 sm:top-20 sm:bottom-24 sm:w-[390px] min-h-0 rounded-3xl flex flex-col overflow-hidden shadow-2xl border border-amber-300/35"
-              style={{ background: 'rgba(11, 13, 25, 0.94)' }}
+              onClick={stopEvt}
+              onPointerDown={stopEvt}
+              onTouchStart={stopEvt}
+              className="pointer-events-auto cursor-default fixed z-30 right-3 left-3 top-16 bottom-6 sm:left-auto sm:right-5 sm:top-20 sm:bottom-12 sm:w-[390px] min-h-0 rounded-3xl flex flex-col overflow-hidden shadow-2xl border border-amber-300/35"
+              style={{ background: 'rgba(11, 13, 25, 0.95)' }}
             >
               {/* Drawer Header */}
               <div className="shrink-0 flex items-center justify-between px-4 py-3 border-b border-slate-700/80">
@@ -1063,118 +1351,6 @@ export default function App() {
             </aside>
           )}
 
-          {/* Sleek Minimal Bottom Navigation Dock: 3 Categorized Columns + Play */}
-          <div className="pointer-events-auto w-full max-w-2xl mx-auto flex flex-col gap-2">
-            {/* 3 Primary Interactive Columns + Play */}
-            <div
-              className="hero-dock p-2 rounded-3xl grid grid-cols-2 sm:grid-cols-[1fr_1fr_1fr_auto] gap-2 items-center"
-              style={{ background: 'rgba(11, 13, 25, 0.9)' }}
-            >
-              <button
-                onClick={() => toggleDrawer('characters')}
-                className={`py-2.5 px-3 rounded-2xl border flex items-center justify-center gap-2 font-titan text-xs sm:text-sm tracking-wider transition-all ${
-                  activeDrawer === 'characters'
-                    ? 'border-yellow-400 bg-yellow-500/25 text-yellow-200'
-                    : 'border-slate-700/90 bg-slate-900/75 text-slate-200 hover:border-yellow-400/60'
-                }`}
-              >
-                <Users className="w-4 h-4 text-yellow-400" />
-                <span>CHARACTERS</span>
-              </button>
-
-              <button
-                onClick={() => toggleDrawer('trains')}
-                className={`py-2.5 px-3 rounded-2xl border flex items-center justify-center gap-2 font-titan text-xs sm:text-sm tracking-wider transition-all ${
-                  activeDrawer === 'trains'
-                    ? 'border-sky-400 bg-sky-500/25 text-sky-200'
-                    : 'border-slate-700/90 bg-slate-900/75 text-slate-200 hover:border-sky-400/60'
-                }`}
-              >
-                <TrainFront className="w-4 h-4 text-sky-400" />
-                <span>TRAINS</span>
-              </button>
-
-              <button
-                onClick={() => toggleDrawer('weather')}
-                className={`py-2.5 px-3 rounded-2xl border flex items-center justify-center gap-2 font-titan text-xs sm:text-sm tracking-wider transition-all ${
-                  activeDrawer === 'weather'
-                    ? 'border-emerald-400 bg-emerald-500/25 text-emerald-200'
-                    : 'border-slate-700/90 bg-slate-900/75 text-slate-200 hover:border-emerald-400/60'
-                }`}
-              >
-                <CloudRain className="w-4 h-4 text-emerald-400" />
-                <span>WEATHER</span>
-              </button>
-
-              <button
-                onClick={startGame}
-                style={{ color: '#0a0602' }}
-                className="arcade-btn-primary py-2.5 px-6 rounded-2xl font-titan text-base sm:text-lg tracking-wider uppercase flex items-center justify-center gap-2"
-              >
-                <Play className="w-4 h-4 fill-current" />
-                <span>PLAY</span>
-              </button>
-            </div>
-
-            {/* Subtle Secondary Utility Strip */}
-            <div className="flex items-center justify-between gap-2 px-1">
-              <div className="flex items-center gap-1.5">
-                {Object.values(DIFFICULTIES).map((diff) => {
-                  const isSel = selectedDifficulty.id === diff.id;
-                  return (
-                    <button
-                      key={diff.id}
-                      onClick={() => handleSelectDifficulty(diff.id)}
-                      className={`px-2.5 py-1 rounded-xl border text-[10px] font-bold transition-all ${
-                        isSel
-                          ? 'border-orange-400 bg-orange-500/30 text-white'
-                          : 'border-slate-700/80 bg-slate-950/75 text-slate-400 hover:text-white'
-                      }`}
-                    >
-                      {diff.name}
-                    </button>
-                  );
-                })}
-              </div>
-
-              <div className="flex items-center gap-1.5">
-                <button
-                  onClick={() => {
-                    sounds.init();
-                    setShowShop(true);
-                  }}
-                  className="flex items-center gap-1 px-2.5 py-1 rounded-xl bg-slate-950/80 border border-slate-700/80 hover:border-sky-400 text-[10px] font-bold text-sky-200"
-                >
-                  <ShoppingBag className="w-3 h-3" />
-                  <span>SHOP</span>
-                </button>
-                <button
-                  onClick={() => {
-                    sounds.init();
-                    setShowMissions(true);
-                  }}
-                  className="flex items-center gap-1 px-2.5 py-1 rounded-xl bg-slate-950/80 border border-slate-700/80 hover:border-purple-400 text-[10px] font-bold text-purple-200"
-                >
-                  <Target className="w-3 h-3" />
-                  <span>
-                    {missions.filter((m) => m.completed).length}/{missions.length}
-                  </span>
-                </button>
-                <button
-                  onClick={() => {
-                    sounds.init();
-                    setShowAwards(true);
-                  }}
-                  className="flex items-center gap-1 px-2.5 py-1 rounded-xl bg-slate-950/80 border border-slate-700/80 hover:border-amber-400 text-[10px] font-bold text-amber-200"
-                >
-                  <Trophy className="w-3 h-3" />
-                  <span>
-                    {awards.filter((a) => a.unlocked).length}/{awards.length}
-                  </span>
-                </button>
-              </div>
-            </div>
-          </div>
         </div>
       )}
 
@@ -1234,6 +1410,24 @@ export default function App() {
                     <div className="font-titan text-sm text-white">x{lastStats.maxCombo}</div>
                   </div>
                 </div>
+                {((lastStats.skyCoins || 0) > 0 ||
+                  (lastStats.skyRings || 0) > 0 ||
+                  (lastStats.trainsDodged || 0) > 0) && (
+                  <div className="grid grid-cols-3 gap-2">
+                    <div className="p-2 rounded-xl bg-sky-950/55 border border-sky-500/40">
+                      <div className="text-[10px] font-bold text-sky-300">SKY COINS</div>
+                      <div className="font-titan text-sm text-white">{lastStats.skyCoins || 0}</div>
+                    </div>
+                    <div className="p-2 rounded-xl bg-amber-950/55 border border-amber-400/40">
+                      <div className="text-[10px] font-bold text-amber-300">SKY RINGS</div>
+                      <div className="font-titan text-sm text-white">{lastStats.skyRings || 0}</div>
+                    </div>
+                    <div className="p-2 rounded-xl bg-emerald-950/55 border border-emerald-400/40">
+                      <div className="text-[10px] font-bold text-emerald-300">TRAINS</div>
+                      <div className="font-titan text-sm text-white">{lastStats.trainsDodged || 0}</div>
+                    </div>
+                  </div>
+                )}
               </div>
             )}
 
@@ -1320,29 +1514,39 @@ export default function App() {
               style={{ WebkitOverflowScrolling: 'touch' }}
             >
               {upgrades.map((upg) => {
-                const cost =
-                  upg.id === 'hoverboard_item'
-                    ? upg.cost || 150
-                    : Math.round(upg.baseCost * Math.pow(upg.costMultiplier, upg.level - 1));
-                const isMax = upg.id !== 'hoverboard_item' && upg.level >= upg.maxLevel;
+                const isItem = upg.id === 'hoverboard_item';
+                const cost = isItem
+                  ? upg.cost || 120
+                  : Math.round(upg.baseCost * Math.pow(upg.costMultiplier, upg.level - 1));
+                const isMax = !isItem && upg.level >= upg.maxLevel;
                 const canAfford = totalRupees >= cost;
                 return (
                   <div
                     key={upg.id}
                     className="p-3 rounded-2xl bg-slate-900/85 border border-slate-700/80 flex items-center justify-between gap-3"
                   >
-                    <div className="flex items-center gap-3">
-                      <div className="w-12 h-12 rounded-xl bg-slate-800/80 border border-slate-600 flex items-center justify-center text-2xl">
+                    <div className="flex items-center gap-3 min-w-0 flex-1">
+                      <div className="w-12 h-12 rounded-xl bg-slate-800/80 border border-slate-600 flex items-center justify-center text-2xl shrink-0">
                         {upg.icon}
                       </div>
-                      <div>
-                        <div className="font-bold text-sm text-white">
+                      <div className="min-w-0 flex-1">
+                        <div className="font-bold text-sm text-white truncate">
                           {upg.name}{' '}
-                          {upg.id === 'hoverboard_item'
-                            ? `(${upg.count || 0})`
-                            : `(Lvl ${upg.level})`}
+                          {isItem ? `(${upg.count || 0})` : `(Lvl ${upg.level}/${upg.maxLevel})`}
                         </div>
-                        <div className="text-xs text-slate-400">{upg.desc}</div>
+                        <div className="text-xs text-slate-400 leading-tight">{upg.desc}</div>
+                        {!isItem && (
+                          <div className="flex items-center gap-1 mt-1.5">
+                            {Array.from({ length: upg.maxLevel }).map((_, idx) => (
+                              <span
+                                key={idx}
+                                className={`h-1.5 flex-1 rounded-full ${
+                                  idx < upg.level ? 'bg-amber-400' : 'bg-slate-800'
+                                }`}
+                              />
+                            ))}
+                          </div>
+                        )}
                       </div>
                     </div>
 
@@ -1350,7 +1554,7 @@ export default function App() {
                       onClick={() => handleBuyUpgrade(upg)}
                       disabled={isMax || !canAfford}
                       style={canAfford && !isMax ? { color: '#0a0602' } : undefined}
-                      className={`px-3 py-2 rounded-xl font-titan text-xs whitespace-nowrap transition-all ${
+                      className={`px-3 py-2 rounded-xl font-titan text-xs whitespace-nowrap shrink-0 transition-all ${
                         isMax
                           ? 'bg-slate-800 text-slate-500 border border-slate-700'
                           : canAfford
@@ -1371,7 +1575,7 @@ export default function App() {
       {/* Missions Modal */}
       {showMissions && (
         <div className="absolute inset-0 z-30 flex items-center justify-center p-4 bg-slate-950/82">
-          <div className="glass-panel w-full max-w-md p-6 rounded-3xl relative">
+          <div className="glass-panel w-full max-w-md p-6 rounded-3xl relative max-h-[90vh] flex flex-col">
             <button
               onClick={() => setShowMissions(false)}
               className="absolute top-4 right-4 w-8 h-8 rounded-full bg-slate-800 border border-slate-600 flex items-center justify-center text-slate-300 hover:text-white"
@@ -1379,14 +1583,22 @@ export default function App() {
               <X className="w-4 h-4" />
             </button>
 
-            <h2 className="font-titan text-2xl sm:text-3xl text-yellow-400">MISSIONS</h2>
+            <div className="flex items-center justify-between pr-10">
+              <h2 className="font-titan text-2xl sm:text-3xl text-yellow-400">MISSIONS</h2>
+              <span className="px-2.5 py-1 rounded-full bg-purple-950/80 border border-purple-400/60 text-xs font-titan text-purple-200">
+                {missions.filter((m) => m.completed).length}/{missions.length}
+              </span>
+            </div>
             <div className="tiranga-strip">
               <span />
               <span />
               <span />
             </div>
 
-            <div className="space-y-3 mb-5">
+            <div
+              className="overflow-y-auto min-h-0 touch-pan-y overscroll-contain space-y-2.5 flex-1 pr-1 mb-4"
+              style={{ WebkitOverflowScrolling: 'touch' }}
+            >
               {missions.map((m) => {
                 const pct = Math.min(100, Math.round((m.progress / m.target) * 100));
                 return (
@@ -1421,22 +1633,24 @@ export default function App() {
               })}
             </div>
 
-            {missions.every((m) => m.completed) ? (
-              <button
-                onClick={() => engineRef.current?.resetMissions()}
-                style={{ color: '#0a0602' }}
-                className="arcade-btn-primary w-full py-2.5 rounded-xl font-titan text-sm"
-              >
-                NEW MISSIONS
-              </button>
-            ) : (
-              <button
-                onClick={() => setShowMissions(false)}
-                className="arcade-btn-secondary w-full py-2.5 rounded-xl font-titan text-sm text-white"
-              >
-                DONE
-              </button>
-            )}
+            <div className="shrink-0">
+              {missions.every((m) => m.completed) ? (
+                <button
+                  onClick={() => engineRef.current?.resetMissions()}
+                  style={{ color: '#0a0602' }}
+                  className="arcade-btn-primary w-full py-2.5 rounded-xl font-titan text-sm"
+                >
+                  NEW MISSIONS
+                </button>
+              ) : (
+                <button
+                  onClick={() => setShowMissions(false)}
+                  className="arcade-btn-secondary w-full py-2.5 rounded-xl font-titan text-sm text-white"
+                >
+                  DONE
+                </button>
+              )}
+            </div>
           </div>
         </div>
       )}
@@ -1570,7 +1784,7 @@ export default function App() {
                     sounds.soundEnabled = e.target.checked;
                     setSoundEnabled(e.target.checked);
                     if (!e.target.checked) sounds.stopWeatherAmbience();
-                    else sounds.setWeatherAmbience(WEATHERS[selectedWeather].ambience);
+                    else sounds.setWeatherAmbience(WEATHERS[selectedWeather].ambience, true);
                   }}
                   className="w-5 h-5 accent-orange-500 cursor-pointer"
                 />
